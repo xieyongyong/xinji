@@ -1,16 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
-import 'package:crypto/crypto.dart';
-import 'package:encrypt/encrypt.dart' as enc;
+import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
+import 'file_crypto.dart';
 
 /// 备份/恢复过程中的可读错误
 class BackupException implements Exception {
@@ -41,24 +39,11 @@ class BackupImportResult {
 /// 为什么不用「ZIP 自带密码」：Flutter 的 archive 包不支持 AES ZIP 加密，
 /// 硬做只能上老式 ZipCrypto（很弱且兼容性差）。整包加密更简单也更安全。
 /// 传给后台 isolate 的打包参数。Archive 里全是纯字节数据，可安全跨 isolate。
-class _BackupPackArgs {
-  final Archive archive;
-  final bool encrypted;
-  final String? password;
-  const _BackupPackArgs({
-    required this.archive,
-    required this.encrypted,
-    required this.password,
-  });
-}
-
 class BackupService {
   final Database db;
   BackupService(this.db);
 
   static const _magic = 'XBK1';
-  static const int _saltLen = 16;
-  static const int _ivLen = 16;
 
   /// 随备份带走的用户偏好（bool/int）。刻意不含应用锁 PIN、生物识别、
   /// 上次检查更新/跳过版本/上次备份时间——这些是安全凭证或临时状态。
@@ -127,13 +112,14 @@ class BackupService {
     required bool encrypted,
     String? password,
   }) async {
-    final bytes = await buildBytes(encrypted: encrypted, password: password);
+    final generated = await buildFile(encrypted: encrypted, password: password);
     final stamp = _stamp(DateTime.now());
     final name = encrypted ? 'xinji_$stamp.xbk' : 'xinji_$stamp.zip';
 
     final tmpDir = await getTemporaryDirectory();
     final cacheFile = File(p.join(tmpDir.path, name));
-    await cacheFile.writeAsBytes(bytes);
+    await File(generated).rename(cacheFile.path);
+    final size = await cacheFile.length();
 
     try {
       final shown = await _channel.invokeMethod<String>('saveToDownloads', {
@@ -143,7 +129,7 @@ class BackupService {
       return DownloadExportResult(
         shownPath: shown ?? 'Download/$name',
         sharePath: cacheFile.path,
-        size: bytes.length,
+        size: size,
       );
     } on PlatformException catch (e) {
       if (await cacheFile.exists()) {
@@ -155,8 +141,7 @@ class BackupService {
     }
   }
 
-  String _stamp(DateTime now) =>
-      '${now.year}'
+  String _stamp(DateTime now) => '${now.year}'
       '${now.month.toString().padLeft(2, '0')}'
       '${now.day.toString().padLeft(2, '0')}_'
       '${now.hour.toString().padLeft(2, '0')}'
@@ -171,47 +156,69 @@ class BackupService {
       throw BackupException('加密备份的密码至少 4 位');
     }
 
-    final archive = Archive();
-
-    // 1) 数据 JSON
-    final data = await _collectData();
-    final dataBytes = utf8.encode(const JsonEncoder.withIndent('  ').convert(data));
-    archive.addFile(ArchiveFile('data.json', dataBytes.length, dataBytes));
-
-    // 2) 图片
-    for (final row in (data['images'] as List).cast<Map<String, dynamic>>()) {
-      final rel = row['file_path'] as String; // 备份内相对路径
-      final abs = row['_abs_path'] as String;
-      final f = File(abs);
-      if (!await f.exists()) continue;
-      final bytes = await f.readAsBytes();
-      archive.addFile(ArchiveFile(rel, bytes.length, bytes));
+    final path = await buildFile(encrypted: encrypted, password: password);
+    try {
+      return await File(path).readAsBytes();
+    } finally {
+      await File(path).delete();
     }
-
-    // 3) CSV（方便直接用 Excel 看）
-    final csvItems = _buildItemsCsv(data);
-    final csvSummary = _buildSummaryCsv(data);
-    final csvItemsBytes = utf8.encode(csvItems);
-    final csvSummaryBytes = utf8.encode(csvSummary);
-    archive.addFile(ArchiveFile('明细.csv', csvItemsBytes.length, csvItemsBytes));
-    archive.addFile(
-        ArchiveFile('月度汇总.csv', csvSummaryBytes.length, csvSummaryBytes));
-
-    // ZIP 压缩 + AES 加密都是纯 CPU 密集活（图片十几 MB 时尤其明显），
-    // 放到后台 isolate 做，避免占住 UI 线程——否则指纹解锁的回调会被卡在
-    // 队列里，表现为「解锁后停在 PIN 界面几秒」。
-    return compute(
-      _packInIsolate,
-      _BackupPackArgs(archive: archive, encrypted: encrypted, password: password),
-    );
   }
 
-  /// 后台 isolate 入口：打包 + 可选加密，整段在独立线程跑。
-  static Uint8List _packInIsolate(_BackupPackArgs args) {
-    final zipBytes = ZipEncoder().encode(args.archive);
-    if (zipBytes == null) throw BackupException('打包失败，请重试');
-    final plain = Uint8List.fromList(zipBytes);
-    return args.encrypted ? _encrypt(plain, args.password!) : plain;
+  Future<String> buildFile(
+      {required bool encrypted,
+      String? password,
+      void Function(String)? onStage}) async {
+    if (encrypted && (password == null || password.length < 4))
+      throw BackupException('加密备份的密码至少 4 位');
+    onStage?.call('正在收集记录与附件');
+    final data = await _collectData();
+    final temporary = await getTemporaryDirectory();
+    final output = p.join(temporary.path,
+        'backup_${DateTime.now().microsecondsSinceEpoch}${encrypted ? '.xbk' : '.zip'}');
+    onStage?.call('正在逐张打包图片与加密');
+    await compute(_packFile, <String, dynamic>{
+      'data': data,
+      'itemsCsv': _buildItemsCsv(data),
+      'summaryCsv': _buildSummaryCsv(data),
+      'path': output,
+      'password': encrypted ? password : null
+    });
+    onStage?.call('备份文件已准备');
+    return output;
+  }
+
+  static Future<void> _packFile(Map<String, dynamic> args) async {
+    final data = args['data'] as Map<String, dynamic>;
+    final output = args['path'] as String;
+    final password = args['password'] as String?;
+    final zipPath = password == null ? output : '$output.zip';
+    final encoder = ZipFileEncoder()..create(zipPath);
+    try {
+      void addText(String name, String text) {
+        final bytes = utf8.encode(text);
+        encoder.addArchiveFile(ArchiveFile(name, bytes.length, bytes));
+      }
+
+      addText('data.json', jsonEncode(data));
+      addText('明细.csv', args['itemsCsv'] as String);
+      addText('月度汇总.csv', args['summaryCsv'] as String);
+      for (final image in data['images'] as List) {
+        final file = File(image['_abs_path'] as String);
+        if (!await file.exists()) throw BackupException('附件缺失，请检查记录图片后重试');
+        await encoder.addFile(
+            file, image['file_path'] as String, ZipFileEncoder.STORE);
+      }
+    } finally {
+      await encoder.close();
+    }
+    if (password != null) {
+      try {
+        await BackupFileCrypto.transform(zipPath, output, password,
+            encrypt: true);
+      } finally {
+        if (await File(zipPath).exists()) await File(zipPath).delete();
+      }
+    }
   }
 
   // ------------------------------------------------------------ 导入
@@ -230,41 +237,85 @@ class BackupService {
   }
 
   /// 从文件恢复备份。会**清空现有数据**，调用方必须先跟用户确认。
-  Future<BackupImportResult> importFromFile(String path, {String? password}) async {
+  Future<BackupImportResult> importFromFile(String path,
+      {String? password}) async {
     final f = File(path);
     if (!await f.exists()) throw BackupException('找不到备份文件');
-    return restoreBytes(await f.readAsBytes(), password: password);
+    final encrypted = await isEncryptedFile(path);
+    String unpackPath = path;
+    InputFileStream? input;
+    try {
+      if (encrypted) {
+        if (password == null || password.isEmpty)
+          throw BackupException('这是加密备份，需要输入密码');
+        unpackPath = p.join((await getTemporaryDirectory()).path,
+            'restore_${DateTime.now().microsecondsSinceEpoch}.zip');
+        try {
+          await compute(_decryptFile, [path, unpackPath, password]);
+        } catch (_) {
+          throw BackupException('密码不对，或文件已损坏');
+        }
+      }
+      input = InputFileStream(unpackPath);
+      final archive = ZipDecoder().decodeBuffer(input);
+      // Validate one file at a time before replacing the database, releasing bytes.
+      for (final file in archive.files.where((f) => f.isFile)) {
+        final content = _archiveBytes(file.content);
+        if (file.crc32 != null && getCrc32(content) != file.crc32)
+          throw BackupException('备份校验失败，当前数据未修改');
+        file.clear();
+      }
+      await input.close();
+      input = InputFileStream(unpackPath);
+      return await _restoreArchive(ZipDecoder().decodeBuffer(input), encrypted);
+    } on BackupException {
+      rethrow;
+    } catch (e) {
+      throw BackupException('备份恢复失败：$e');
+    } finally {
+      await input?.close();
+      if (encrypted && unpackPath != path && await File(unpackPath).exists())
+        await File(unpackPath).delete();
+    }
   }
 
-  /// 从字节恢复（云盘下载后用）。会**清空现有数据**。
-  Future<BackupImportResult> restoreBytes(List<int> rawBytes, {String? password}) async {
-    Uint8List bytes = Uint8List.fromList(rawBytes);
-    bool wasEncrypted = false;
+  static Future<void> _decryptFile(List<String> paths) =>
+      BackupFileCrypto.transform(paths[0], paths[1], paths[2], encrypt: false);
 
-    if (bytes.length > 4 && utf8.decode(bytes.sublist(0, 4), allowMalformed: true) == _magic) {
-      wasEncrypted = true;
-      if (password == null || password.isEmpty) {
-        throw BackupException('这是加密备份，需要输入密码');
-      }
-      try {
-        bytes = _decrypt(bytes, password);
-      } catch (_) {
-        throw BackupException('密码不对，或文件已损坏');
-      }
-    }
-
-    final Archive archive;
+  Future<BackupImportResult> restoreBytes(List<int> rawBytes,
+      {String? password}) async {
+    final temp = File(p.join((await getTemporaryDirectory()).path,
+        'restore_${DateTime.now().microsecondsSinceEpoch}.xbk'));
     try {
-      archive = ZipDecoder().decodeBytes(bytes);
-    } catch (_) {
-      throw BackupException('备份文件格式不正确');
+      await temp.writeAsBytes(rawBytes);
+      return await importFromFile(temp.path, password: password);
+    } finally {
+      if (await temp.exists()) await temp.delete();
     }
+  }
 
+  Future<BackupImportResult> _restoreArchive(
+      Archive archive, bool wasEncrypted) async {
     final dataFile = archive.findFile('data.json');
     if (dataFile == null) throw BackupException('备份里缺少 data.json，可能不是薪迹的备份');
 
     final List<int> jsonBytes = _archiveBytes(dataFile.content);
-    final Map<String, dynamic> data = jsonDecode(utf8.decode(jsonBytes)) as Map<String, dynamic>;
+    final Map<String, dynamic> data =
+        jsonDecode(utf8.decode(jsonBytes)) as Map<String, dynamic>;
+
+    if (data['app'] != 'xinji' ||
+        data['records'] is! List ||
+        data['items'] is! List ||
+        data['images'] is! List) {
+      throw BackupException('备份数据结构不完整，当前数据未修改');
+    }
+    for (final image in data['images'] as List) {
+      if (image is! Map ||
+          image['file_path'] is! String ||
+          archive.findFile(image['file_path'] as String) == null) {
+        throw BackupException('备份缺少附件，当前数据未修改');
+      }
+    }
 
     // 图片先解压到私有目录，再回填绝对路径
     final docsDir = await getApplicationDocumentsDirectory();
@@ -282,12 +333,16 @@ class BackupService {
       final newAbs = p.join(slipDir.path, 'r${restamp}_$baseName');
       await File(newAbs).writeAsBytes(imgBytes);
       pathMap[file.name] = newAbs;
+      file.clear();
     }
 
-    final records = (data['records'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final records =
+        (data['records'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     final items = (data['items'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-    final images = (data['images'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-    final templates = (data['templates'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final images =
+        (data['images'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final templates =
+        (data['templates'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     // v2 备份才有这两块，老备份读出来是 null，走空列表即可
     final infos = (data['infos'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     final salaryTemplates =
@@ -295,7 +350,8 @@ class BackupService {
     final templateFields =
         (data['template_fields'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     // v3 备份才有雇主；老备份读出来是 null
-    final employers = (data['employers'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final employers =
+        (data['employers'] as List?)?.cast<Map<String, dynamic>>() ?? [];
 
     await db.transaction((txn) async {
       // 全量替换：先清空，再按原 id 插回，保证外键关系不变
@@ -307,10 +363,18 @@ class BackupService {
       await txn.delete('employer');
 
       for (final e in employers) {
-        await txn.insert('employer', _sanitize(e, const {
-          'id', 'name', 'start_year', 'start_month', 'end_year', 'end_month',
-          'sort_order', 'created_at',
-        }));
+        await txn.insert(
+            'employer',
+            _sanitize(e, const {
+              'id',
+              'name',
+              'start_year',
+              'start_month',
+              'end_year',
+              'end_month',
+              'sort_order',
+              'created_at',
+            }));
       }
 
       // 老备份没有雇主信息：补一家并把记录全挂上去，
@@ -330,9 +394,20 @@ class BackupService {
 
       for (final r in records) {
         final m = _sanitize(r, const {
-          'id', 'employer_id', 'period_year', 'period_month', 'record_type',
-          'record_label', 'gross_cents', 'deduction_cents', 'net_cents', 'extra',
-          'created_at', 'updated_at', 'imported_at', 'source',
+          'id',
+          'employer_id',
+          'period_year',
+          'period_month',
+          'record_type',
+          'record_label',
+          'gross_cents',
+          'deduction_cents',
+          'net_cents',
+          'extra',
+          'created_at',
+          'updated_at',
+          'imported_at',
+          'source',
         });
         if (m['employer_id'] == null) {
           m['employer_id'] = fallbackEmployerId ?? anyEmployerId;
@@ -341,32 +416,60 @@ class BackupService {
       }
 
       for (final it in items) {
-        await txn.insert('pay_item', _sanitize(it, const {
-          'id', 'record_id', 'name', 'category', 'value_type',
-          'amount_cents', 'coefficient', 'sort_order', 'source_image_id',
-        }));
+        await txn.insert(
+            'pay_item',
+            _sanitize(it, const {
+              'id',
+              'record_id',
+              'name',
+              'category',
+              'value_type',
+              'amount_cents',
+              'coefficient',
+              'sort_order',
+              'source_image_id',
+            }));
       }
 
       for (final im in images) {
         final rel = im['file_path'] as String? ?? '';
         final newPath = pathMap[rel] ?? '';
         final m = _sanitize(im, const {
-          'id', 'record_id', 'file_path', 'sort_order', 'ocr_text', 'created_at',
+          'id',
+          'record_id',
+          'file_path',
+          'sort_order',
+          'ocr_text',
+          'created_at',
         });
         m['file_path'] = newPath;
         await txn.insert('pay_image', m);
       }
 
       for (final t in templates) {
-        await txn.insert('item_template', _sanitize(t, const {
-          'id', 'name', 'category', 'aliases', 'value_type', 'sort_order', 'enabled',
-        }));
+        await txn.insert(
+            'item_template',
+            _sanitize(t, const {
+              'id',
+              'name',
+              'category',
+              'aliases',
+              'value_type',
+              'sort_order',
+              'enabled',
+            }));
       }
 
       for (final info in infos) {
-        await txn.insert('record_info', _sanitize(info, const {
-          'id', 'record_id', 'name', 'value', 'sort_order',
-        }));
+        await txn.insert(
+            'record_info',
+            _sanitize(info, const {
+              'id',
+              'record_id',
+              'name',
+              'value',
+              'sort_order',
+            }));
       }
 
       // 发薪模板：只有新备份才带，老备份不覆盖用户现有模板
@@ -374,15 +477,29 @@ class BackupService {
         await txn.delete('template_field');
         await txn.delete('salary_template');
         for (final st in salaryTemplates) {
-          await txn.insert('salary_template', _sanitize(st, const {
-            'id', 'employer_id', 'name', 'applies_to', 'is_active', 'created_at',
-            'updated_at',
-          }));
+          await txn.insert(
+              'salary_template',
+              _sanitize(st, const {
+                'id',
+                'employer_id',
+                'name',
+                'applies_to',
+                'is_active',
+                'created_at',
+                'updated_at',
+              }));
         }
         for (final tf in templateFields) {
-          await txn.insert('template_field', _sanitize(tf, const {
-            'id', 'template_id', 'name', 'category', 'value_type', 'sort_order',
-          }));
+          await txn.insert(
+              'template_field',
+              _sanitize(tf, const {
+                'id',
+                'template_id',
+                'name',
+                'category',
+                'value_type',
+                'sort_order',
+              }));
         }
 
         // 老备份里的模板：employer_id 为 NULL，或指向已被重建的旧雇主 id
@@ -395,7 +512,8 @@ class BackupService {
           await txn.update(
             'salary_template',
             {'employer_id': firstId},
-            where: 'employer_id IS NULL OR employer_id NOT IN (SELECT id FROM employer)',
+            where:
+                'employer_id IS NULL OR employer_id NOT IN (SELECT id FROM employer)',
           );
         }
       }
@@ -428,7 +546,8 @@ class BackupService {
   }
 
   /// 只保留白名单里的字段，避免备份文件里多了列导致插入失败
-  Map<String, Object?> _sanitize(Map<String, dynamic> raw, Set<String> allowed) {
+  Map<String, Object?> _sanitize(
+      Map<String, dynamic> raw, Set<String> allowed) {
     final out = <String, Object?>{};
     raw.forEach((k, v) {
       if (!allowed.contains(k)) return;
@@ -581,9 +700,12 @@ class BackupService {
     for (final k in keys) {
       final list = grouped[k]!;
       final first = list.first;
-      final gross = list.fold<int>(0, (s, e) => s + ((e['gross_cents'] as int?) ?? 0));
-      final ded = list.fold<int>(0, (s, e) => s + ((e['deduction_cents'] as int?) ?? 0));
-      final net = list.fold<int>(0, (s, e) => s + ((e['net_cents'] as int?) ?? 0));
+      final gross =
+          list.fold<int>(0, (s, e) => s + ((e['gross_cents'] as int?) ?? 0));
+      final ded = list.fold<int>(
+          0, (s, e) => s + ((e['deduction_cents'] as int?) ?? 0));
+      final net =
+          list.fold<int>(0, (s, e) => s + ((e['net_cents'] as int?) ?? 0));
       buf.writeln([
         first['period_year'],
         first['period_month'],
@@ -611,54 +733,13 @@ class BackupService {
     }
     return s;
   }
-
-  // ------------------------------------------------------------ 加密
-
-  static List<int> _deriveKey(String password, List<int> salt) {
-    var d = sha256.convert([...salt, ...utf8.encode(password)]).bytes;
-    for (var i = 0; i < 10000; i++) {
-      d = sha256.convert([...d, ...salt]).bytes;
-    }
-    return d; // 32 字节，AES-256
-  }
-
-  static Uint8List _encrypt(Uint8List plain, String password) {
-    // 盐和 IV 都用系统安全随机源生成，每次备份都不同
-    final salt = Uint8List.fromList(enc.IV.fromSecureRandom(_saltLen).bytes);
-    final iv = enc.IV.fromSecureRandom(_ivLen);
-    final key = enc.Key(Uint8List.fromList(_deriveKey(password, salt)));
-    final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.cbc, padding: 'PKCS7'));
-
-    final cipher = encrypter.encryptBytes(plain, iv: iv);
-
-    final out = BytesBuilder();
-    out.add(utf8.encode(_magic));
-    out.add(salt);
-    out.add(iv.bytes);
-    out.add(cipher.bytes);
-    return out.toBytes();
-  }
-
-  Uint8List _decrypt(Uint8List raw, String password) {
-    if (raw.length < 4 + _saltLen + _ivLen) {
-      throw BackupException('文件已损坏');
-    }
-    final salt = raw.sublist(4, 4 + _saltLen);
-    final ivBytes = raw.sublist(4 + _saltLen, 4 + _saltLen + _ivLen);
-    final cipherBytes = raw.sublist(4 + _saltLen + _ivLen);
-
-    final key = enc.Key(Uint8List.fromList(_deriveKey(password, salt)));
-    final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.cbc, padding: 'PKCS7'));
-    final plain = encrypter.decryptBytes(enc.Encrypted(Uint8List.fromList(cipherBytes)),
-        iv: enc.IV(Uint8List.fromList(ivBytes)));
-    return Uint8List.fromList(plain);
-  }
 }
 
 /// 导出到 Download 的结果
 class DownloadExportResult {
   /// 展示给用户看的路径，如 "Download/xinji_20261119_0930.xbk"
   final String shownPath;
+
   /// cache 里的绝对路径，供「发送到别处」分享用
   final String sharePath;
   final int size;

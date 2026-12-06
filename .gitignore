@@ -11,14 +11,13 @@ dist/
 
 # Android
 android/local.properties
+android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
 
-# 签名文件：故意【不】忽略。
-#   原因：GitHub Actions 每次编译都要用它，签名必须永远一致，
-#        否则手机无法覆盖升级（只能卸载重装 → 本地工资数据全丢）。
-#   前提：本仓库必须是 Private。
-#        若要改成 Public，请先看 GITHUB打包指南.md「进阶：改用 Secrets」。
-# android/key.properties
-# android/app/keystore/*.jks
+# 本机保留原签名，CI 从 GitHub Actions Secrets 还原；不得提交密码和私钥。
+android/key.properties
+android/app/keystore/*.jks
+android/app/keystore/*.keystore
+keystore.b64
 
 *.apk
 *.aab

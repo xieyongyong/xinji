@@ -15,6 +15,8 @@ class AppSettings extends ChangeNotifier {
   static const _kCompressImages = 'compress_images';
   static const _kDeWatermark = 'de_watermark';
   static const _kSeedIndex = 'theme_seed_index';
+  static const _kCustomSeed = 'theme_custom_seed';
+  static const _kCustomAccent = 'theme_custom_accent';
   static const _kThemeMode = 'theme_mode'; // 0=system 1=light 2=dark
   static const _kPrivacyMask = 'privacy_mask';
   static const _kLockDelay = 'lock_delay_seconds';
@@ -51,6 +53,20 @@ class AppSettings extends ChangeNotifier {
 
   /// 主题配色序号（对应 kSeedSchemes），默认 0=靛蓝
   int seedIndex = 0;
+
+  /// null uses the selected preset; a value stores a custom primary color.
+  int? customSeedValue;
+  int? customAccentValue;
+  Color get themeSeed => Color(customSeedValue ??
+      kSeedSchemes[seedIndex.clamp(0, kSeedSchemes.length - 1).toInt()]
+          .seed
+          .toARGB32());
+  Color get themeAccent => Color(customAccentValue ??
+      (customSeedValue == null
+          ? kSeedSchemes[seedIndex.clamp(0, kSeedSchemes.length - 1).toInt()]
+              .accent
+              .toARGB32()
+          : pairedAccent(themeSeed).toARGB32()));
 
   /// 深浅模式：0=跟随系统 1=浅色 2=深色
   int themeMode = 0;
@@ -127,14 +143,18 @@ class AppSettings extends ChangeNotifier {
     compressImages = sp.getBool(_kCompressImages) ?? true;
     deWatermark = sp.getBool(_kDeWatermark) ?? true;
     seedIndex = sp.getInt(_kSeedIndex) ?? 0;
+    customSeedValue = sp.getInt(_kCustomSeed);
+    customAccentValue = sp.getInt(_kCustomAccent);
     themeMode = sp.getInt(_kThemeMode) ?? 0;
     privacyMask = sp.getBool(_kPrivacyMask) ?? true;
     lockDelaySeconds = sp.getInt(_kLockDelay) ?? 30;
     hideAmounts = sp.getBool(_kHideAmounts) ?? false;
     kMaskAmounts = hideAmounts;
     floatingLock = sp.getBool(_kFloatingLock) ?? false;
-    floatingLockSize = normalizeFloatingLockSize(sp.getInt(_kFloatingLockSize) ?? 52);
-    floatingLockEdge = normalizeFloatingLockEdge(sp.getInt(_kFloatingLockEdge) ?? 0);
+    floatingLockSize =
+        normalizeFloatingLockSize(sp.getInt(_kFloatingLockSize) ?? 52);
+    floatingLockEdge =
+        normalizeFloatingLockEdge(sp.getInt(_kFloatingLockEdge) ?? 0);
     cloudAutoBackup = sp.getBool(_kCloudAuto) ?? false;
     cloudAutoBackupDay = normalizeBackupDay(sp.getInt(_kCloudAutoDay) ?? 1);
     cloudAutoBackupLastAt = sp.getInt(_kCloudAutoLast) ?? 0;
@@ -154,21 +174,87 @@ class AppSettings extends ChangeNotifier {
     300: '5 分钟',
   };
 
-  String get lockDelayLabel => lockDelayOptions[lockDelaySeconds] ?? '$lockDelaySeconds 秒';
+  String get lockDelayLabel =>
+      lockDelayOptions[lockDelaySeconds] ?? '$lockDelaySeconds 秒';
 
   /// 把当前偏好同步给全局调色板（语义色 getter 从这里读）。
   /// platformBrightness 在 App 启动时用系统值；切模式后 MaterialApp 会 rebuild。
   void _syncPalette() {
-    final platform = WidgetsBinding.instance.platformDispatcher.platformBrightness;
-    applyAppTheme(seedIndex: seedIndex, mode: materialThemeMode, platformBrightness: platform);
+    final platform =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    applyAppTheme(
+        seedIndex: seedIndex,
+        customSeed: customSeedValue == null ? null : Color(customSeedValue!),
+        customAccent:
+            customAccentValue == null ? null : Color(customAccentValue!),
+        mode: materialThemeMode,
+        platformBrightness: platform);
   }
 
   Future<void> setSeedIndex(int v) async {
     seedIndex = v < 0 || v >= kSeedSchemes.length ? 0 : v;
+    customSeedValue = null;
+    customAccentValue = null;
     _syncPalette();
     notifyListeners();
     final sp = await SharedPreferences.getInstance();
     await sp.setInt(_kSeedIndex, seedIndex);
+    await sp.remove(_kCustomSeed);
+    await sp.remove(_kCustomAccent);
+  }
+
+  Future<void> setCustomSeed(int argb) async {
+    customSeedValue = argb;
+    _syncPalette();
+    notifyListeners();
+    final sp = await SharedPreferences.getInstance();
+    await sp.setInt(_kCustomSeed, argb);
+  }
+
+  Future<void> setCustomAccent(int argb) async {
+    customAccentValue = argb;
+    _syncPalette();
+    notifyListeners();
+    final sp = await SharedPreferences.getInstance();
+    await sp.setInt(_kCustomAccent, argb);
+  }
+
+  /// Apply the four independently selected colors as one preference change.
+  Future<void> setColorPalette({
+    required int presetIndex,
+    required int seedArgb,
+    required int accentArgb,
+    required int upArgb,
+    required int downArgb,
+  }) async {
+    final index =
+        presetIndex < 0 || presetIndex >= kSeedSchemes.length ? 0 : presetIndex;
+    seedIndex = index;
+    final scheme = kSeedSchemes[index];
+    customSeedValue = seedArgb == scheme.seed.toARGB32() ? null : seedArgb;
+    final defaultAccent = customSeedValue == null
+        ? scheme.accent.toARGB32()
+        : pairedAccent(Color(customSeedValue!)).toARGB32();
+    customAccentValue = accentArgb == defaultAccent ? null : accentArgb;
+    upColorValue = upArgb;
+    downColorValue = downArgb;
+    _syncPalette();
+    notifyListeners();
+
+    final sp = await SharedPreferences.getInstance();
+    await sp.setInt(_kSeedIndex, seedIndex);
+    if (customSeedValue == null) {
+      await sp.remove(_kCustomSeed);
+    } else {
+      await sp.setInt(_kCustomSeed, customSeedValue!);
+    }
+    if (customAccentValue == null) {
+      await sp.remove(_kCustomAccent);
+    } else {
+      await sp.setInt(_kCustomAccent, customAccentValue!);
+    }
+    await sp.setInt(_kUpColor, upColorValue);
+    await sp.setInt(_kDownColor, downColorValue);
   }
 
   Future<void> setThemeMode(int v) async {
@@ -182,10 +268,10 @@ class AppSettings extends ChangeNotifier {
   Future<void> setPrivacyMask(bool v) async {
     privacyMask = v;
     notifyListeners();
+    // First synchronize the native protection; preference I/O must not delay enabling it.
+    await PrivacyChannel.setEnabled(v);
     final sp = await SharedPreferences.getInstance();
     await sp.setBool(_kPrivacyMask, v);
-    // 实时同步给原生：决定 onPause 时要加不加系统级兜底标记。
-    await PrivacyChannel.setEnabled(v);
   }
 
   Future<void> setFloatingLock(bool v) async {

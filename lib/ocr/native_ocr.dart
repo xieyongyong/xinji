@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../core/crash_log.dart';
 import 'ocr_models.dart';
+import 'ocr_progress.dart';
 
 /// 一张图的识别产物：带坐标的文本片段 + 整段纯文本。
 ///
@@ -13,7 +14,9 @@ import 'ocr_models.dart';
 class OcrText {
   final List<RawLine> lines;
   final String fullText;
-  OcrText(this.lines, this.fullText);
+  final double? width;
+  final double? height;
+  OcrText(this.lines, this.fullText, {this.width, this.height});
 }
 
 /// OCR 失败（可直接展示给用户的中文原因）
@@ -46,6 +49,8 @@ class OcrException implements Exception {
 /// top 已经是**整图坐标系**（原生按分块偏移换算过），直接用即可。
 class NativeOcr {
   static const MethodChannel _channel = MethodChannel('xinji/ocr');
+  static int _nextRequest = 0;
+  static String? _activeRequest;
 
   /// 通道是否可用（只有 Android 有原生实现）
   static bool get available => Platform.isAndroid;
@@ -61,23 +66,42 @@ class NativeOcr {
   static Future<List<OcrText>> recognize(
     List<String> paths, {
     bool deWatermark = true,
+    void Function(OcrProgress)? onProgress,
   }) async {
     if (paths.isEmpty) return const <OcrText>[];
     if (!available) {
       throw OcrException('当前系统不支持离线文字识别');
     }
+    if (_activeRequest != null) {
+      throw OcrException('上一批还在识别，请稍等一下');
+    }
+    final requestId = 'ocr-${++_nextRequest}';
+    _activeRequest = requestId;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method != 'progress') throw MissingPluginException();
+      final data = call.arguments;
+      if (_activeRequest == requestId &&
+          data is Map &&
+          data['requestId'] == requestId) {
+        onProgress?.call(OcrProgress.fromMap(data));
+      }
+    });
 
     final String? raw;
     try {
       raw = await _channel.invokeMethod<String>('recognize', {
         'paths': paths,
         'deWatermark': deWatermark,
+        'requestId': requestId,
       });
     } on MissingPluginException {
       throw OcrException('识别组件没装好，请重新安装 App');
     } on PlatformException catch (e) {
       CrashLog.note('识别通道异常 ${e.code}: ${e.message}');
       throw OcrException(e.message ?? '识别失败');
+    } finally {
+      _activeRequest = null;
+      _channel.setMethodCallHandler(null);
     }
 
     if (raw == null || raw.isEmpty) {
@@ -113,7 +137,7 @@ class NativeOcr {
           bottom: _num(cells[4]),
         ));
       }
-      out.add(OcrText(lines, map['text']?.toString() ?? ''));
+      out.add(OcrText(lines, map['text']?.toString() ?? '', width: (map['width'] as num?)?.toDouble(), height: (map['height'] as num?)?.toDouble()));
     }
     return out;
   }

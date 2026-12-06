@@ -24,11 +24,10 @@
 
 ## 二、三条铁律（先看，能救命）
 
-**1. 仓库必须设成 Private（私有）**
+**1. 发布签名必须通过 Actions Secrets 配置**
 
-因为 `android/key.properties` 和 `android/app/keystore/xinji.jks`（应用签名文件）跟着代码一起传上去了。
-这是故意这么做的——签名必须永远不变，否则你手机上的 App 没法覆盖升级。
-但私有仓库是前提。想公开仓库，先看最后一节「进阶：改用 Secrets」。
+公开或私有仓库均不应提交签名私钥和密码。请先按 [发布签名迁移](docs/signing-migration.md)
+配置原有签名的四个 Secrets，再触发打包；本地签名请另行安全备份。
 
 **2. 以后更新版本，绝对不要先卸载旧版**
 
@@ -49,7 +48,7 @@
 
 1. 打开 https://github.com/new
 2. **Repository name** 填 `xinji`
-3. 选 **Private**（重要）
+3. 按需选择公开或私有仓库；应用内更新要求仓库可匿名访问
 4. 不要勾「Add a README file」「Add .gitignore」「Choose a license」，保持空仓库
 5. 点 **Create repository**
 
@@ -96,7 +95,7 @@ https://github.com/你的用户名/xinji/releases/latest/download/xinji.apk
 
 装完桌面出现「薪迹」图标。
 
-> 第一次打开会让你设指纹 + PIN + 提示语（找人可见的提示语，忘 PIN 时用）。
+> 首次可设置指纹、PIN 和恢复答案。恢复答案不会在找回页面显示，只存加盐哈希，请妥善牢记。
 
 ---
 
@@ -128,45 +127,17 @@ Actions 里点进失败的那条记录，找到**打红叉的那一步**，把�
 | `Execution failed for task ':app:processReleaseResources'` | 资源/图标问题 | 把日志给我 |
 | `flutter pub get` 阶段失败（版本冲突） | 依赖版本要求冲突 | 把日志给我，我调 pubspec 的版本约束 |
 
-`flutter analyze` 和 `flutter test` 两步我设了 `continue-on-error`，它们报问题**不会**中断打包，只会在日志里留记录。这是故意的：lint 提示不影响出包。
+静态检查中的错误和任何测试失败都会中断打包，防止带问题的版本自动发布。普通 lint 建议和 warning 仍会显示在日志中。
 
 ---
 
-## 六、进阶：改用 Secrets（想公开仓库时）
+## 六、配置发布签名 Secrets
 
-如果哪天你想把仓库改成 Public，务必先做这件事，否则任何人都能拿到你的签名文件、签一个冒名 APK：
+构建工作流已接入 Secrets。请按 [发布签名迁移指南](docs/signing-migration.md)
+配置原有签名的四项凭据；也可使用指南中的 PowerShell 脚本自动配置。
 
-1. 把 keystore 转成 base64（Windows 上在 Git Bash 里执行）：
-   ```bash
-   base64 -w 0 android/app/keystore/xinji.jks > keystore.b64
-   ```
-2. 仓库 → Settings → Secrets and variables → Actions → New repository secret，加四个：
-   | 名称 | 值 |
-   |---|---|
-   | `KEYSTORE_B64` | `keystore.b64` 文件里的那一长串 |
-   | `KEYSTORE_PASSWORD` | `xinji2026` |
-   | `KEY_ALIAS` | `xinji` |
-   | `KEY_PASSWORD` | `xinji2026` |
-3. 在 workflow 的「拉取依赖」之前插一步解码：
-   ```yaml
-   - name: 还原签名文件
-     run: |
-       mkdir -p android/app/keystore
-       echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > android/app/keystore/xinji.jks
-       cat > android/key.properties <<EOF
-       storePassword=${{ secrets.KEYSTORE_PASSWORD }}
-       keyPassword=${{ secrets.KEY_PASSWORD }}
-       keyAlias=${{ secrets.KEY_ALIAS }}
-       storeFile=keystore/xinji.jks
-       EOF
-   ```
-4. 从 git 里删掉签名文件：
-   ```bash
-   git rm --cached android/key.properties android/app/keystore/xinji.jks
-   ```
-   然后把 `.gitignore` 里注释掉的那两行恢复。
-
-改完之后你自己电脑上仍然要留一份 `xinji.jks` 备份（放网盘/U盘），丢了就再也无法覆盖升级。
+不要生成新的签名替换已有签名，否则旧版无法覆盖升级。仓库停止跟踪签名材料，
+不会自动撤回 Git 历史中已经公开的内容。
 
 ---
 
@@ -178,8 +149,8 @@ Actions 里点进失败的那条记录，找到**打红叉的那一步**，把�
 | `android/app/build.gradle.kts` | minSdk 23、包名 `com.xinji.payslip`、签名配置、关闭混淆 |
 | `android/app/src/main/AndroidManifest.xml` | 应用名「薪迹」、生物识别权限、**故意不声明网络权限** |
 | `android/app/src/main/kotlin/com/xinji/payslip/MainActivity.kt` | 继承 `FlutterFragmentActivity`，指纹解锁不崩的前提 |
-| `android/key.properties` | 签名密码与别名 |
-| `android/app/keystore/xinji.jks` | 签名文件本体，有效期 30 年 |
+| `android/key.properties` | 仅本地保留的签名密码与别名，不提交 |
+| `android/app/keystore/xinji.jks` | 仅本地保留的原签名文件，不提交 |
 
 两个容易踩的坑，配置里都已经处理好了，列出来免得你以后「优化」时踩回去：
 

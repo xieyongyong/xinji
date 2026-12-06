@@ -313,8 +313,12 @@ class MainActivity : FlutterFragmentActivity() {
 
         // 文字识别通道。真正的识别在 :ocr 独立进程里跑，
         // 那边就算被 native 崩溃带走，主 App 也能活着弹「手动填」。
-        MethodChannel(messenger, OcrBridge.CHANNEL).setMethodCallHandler { call, result ->
-            OcrBridge.handle(call, result, applicationContext)
+        val ocrChannel = MethodChannel(messenger, OcrBridge.CHANNEL)
+        ocrChannel.setMethodCallHandler { call, result ->
+            val requestId = call.argument<String>("requestId")
+            OcrBridge.handle(call, result, applicationContext) { progress ->
+                ocrChannel.invokeMethod("progress", progress + ("requestId" to requestId))
+            }
         }
 
         // App 自身信息通道：读版本号、后台下载更新、打开下载链接（退路）。

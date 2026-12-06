@@ -117,6 +117,7 @@ enum ParsedRowKind {
 
 /// 解析后的一行
 class ParsedRow {
+  List<double>? sourceBounds;
   final String name;
   final int? amountCents;
   final double? coefficient;
@@ -159,7 +160,7 @@ class ParsedRow {
         imageIndex: imageIndex,
         top: top,
         mergedFromWrappedText: mergedFromWrappedText,
-      );
+      )..sourceBounds = sourceBounds;
 
   @override
   String toString() => 'ParsedRow($name, $amountCents, $kind)';

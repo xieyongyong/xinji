@@ -102,6 +102,9 @@ class RangeSummary {
   int get totalGross => _totalGross ??= _sum((r) => r.grossCents);
   int get totalDeduction => _totalDeduction ??= _sum((r) => r.deductionCents);
 
+  /// 与总应发使用同一批记录，工资和奖金都计入；无有效应发时不显示比例。
+  double? get netRate => totalGross <= 0 ? null : totalNet / totalGross;
+
   List<PayRecord> get _monthly =>
       _monthlyCache ??= records.where((r) => r.recordType == kTypeMonthly).toList();
   List<PayRecord> get _extras =>

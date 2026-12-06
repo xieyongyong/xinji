@@ -1,3 +1,4 @@
+import 'dart:io';
 import '../core/app_settings.dart';
 import '../data/db.dart';
 import 'backup_service.dart';
@@ -35,7 +36,9 @@ class CloudAutoBackup {
     }
     // 刚失败过，等一会儿再试
     final tried = s.cloudAutoBackupLastTry;
-    if (tried > 0 && now.difference(DateTime.fromMillisecondsSinceEpoch(tried)) < _retryGap) {
+    if (tried > 0 &&
+        now.difference(DateTime.fromMillisecondsSinceEpoch(tried)) <
+            _retryGap) {
       return false;
     }
     return true;
@@ -63,10 +66,20 @@ class CloudAutoBackup {
     await s.markCloudAutoBackupTry();
     try {
       final db = await AppDb.instance;
-      final bytes = await BackupService(db).buildBytes(encrypted: true, password: pass);
-      await WebDavClient(cfg).upload(kCloudBackupName, bytes);
+      final path =
+          await BackupService(db).buildFile(encrypted: true, password: pass);
+      final file = File(path);
+      final size = await file.length();
+      try {
+        await WebDavClient(cfg).uploadVersion(file,
+            automatic: true,
+            records: (await db.query('pay_record', columns: ['id'])).length,
+            images: (await db.query('pay_image', columns: ['id'])).length);
+      } finally {
+        if (await file.exists()) await file.delete();
+      }
       await s.markCloudAutoBackupDone();
-      return '已自动备份 ${(bytes.length / 1024 / 1024).toStringAsFixed(1)} MB';
+      return '已自动备份 ${(size / 1024 / 1024).toStringAsFixed(1)} MB';
     } on BackupException catch (e) {
       await s.markCloudAutoBackupError(e.message);
       return null;

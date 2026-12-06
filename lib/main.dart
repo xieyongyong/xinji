@@ -152,9 +152,12 @@ class _ThemedApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 只订阅真正影响这里的字段：锁状态变化不再重建整棵 MaterialApp。
-    final seedIndex = context.select<AppSettings, int>((s) => s.seedIndex);
-    final themeMode = context.select<AppSettings, ThemeMode>((s) => s.materialThemeMode);
-    final locked = context.select<LockService, bool>((l) => l.enabled && l.locked);
+    final seedColor =
+        context.select<AppSettings, int>((s) => s.themeSeed.toARGB32());
+    final themeMode =
+        context.select<AppSettings, ThemeMode>((s) => s.materialThemeMode);
+    final locked =
+        context.select<LockService, bool>((l) => l.enabled && l.locked);
     // 遮罩只在「切到后台」时出现；回到前台立刻撤掉（该上锁时锁层会挡）
     final masked = context.select<LockService, bool>((l) => l.masked);
     final privacyMask = context.select<AppSettings, bool>((s) => s.privacyMask);
@@ -163,8 +166,10 @@ class _ThemedApp extends StatelessWidget {
       title: '薪迹',
       debugShowCheckedModeBanner: false,
       navigatorKey: rootNavigatorKey,
-      theme: buildTheme(brightness: Brightness.light, seedIndex: seedIndex),
-      darkTheme: buildTheme(brightness: Brightness.dark, seedIndex: seedIndex),
+      theme: buildTheme(
+          brightness: Brightness.light, customSeed: Color(seedColor)),
+      darkTheme:
+          buildTheme(brightness: Brightness.dark, customSeed: Color(seedColor)),
       themeMode: themeMode,
       // 全局浮层：下载进度条/安装提示贴在所有页面底部，切到统计/设置/详情都不消失。
       //
@@ -186,19 +191,24 @@ class _ThemedApp extends StatelessWidget {
             child: UpdateProgressStrip(),
           ),
           // 应用内悬浮锁定按钮（可拖动、吸附两侧），设置里可开关
-          FloatingLockButton(key: const ValueKey('floating-lock'), rootNavigatorKey: rootNavigatorKey),
+          FloatingLockButton(
+              key: const ValueKey('floating-lock'),
+              rootNavigatorKey: rootNavigatorKey),
           // 全局锁层：放在 Navigator 之上，锁定时设置页等任何已打开页面都过不了验证。
           // ModalBarrier 兜住背景点击，LockPage 自己处理按键与指纹。
           if (locked) ...[
             const Positioned.fill(
               key: ValueKey('lock-barrier'),
-              child: ModalBarrier(dismissible: false, color: Colors.transparent),
+              child:
+                  ModalBarrier(dismissible: false, color: Colors.transparent),
             ),
-            const Positioned.fill(key: ValueKey('lock-overlay'), child: _LockOverlay()),
+            const Positioned.fill(
+                key: ValueKey('lock-overlay'), child: _LockOverlay()),
           ],
           // 最后画：后台遮罩必须盖住上面所有层
           if (showMask)
-            const Positioned.fill(key: ValueKey('privacy-mask'), child: _PrivacyMask()),
+            const Positioned.fill(
+                key: ValueKey('privacy-mask'), child: _PrivacyMask()),
         ],
       ),
       home: const HomePage(),
@@ -256,7 +266,8 @@ class _PrivacyMaskState extends State<_PrivacyMask> {
   /// 宁可白卡也不能拍到明文。
   Future<void> _allowRecentsScreenshot() async {
     try {
-      await WidgetsBinding.instance.endOfFrame.timeout(const Duration(milliseconds: 200));
+      await WidgetsBinding.instance.endOfFrame
+          .timeout(const Duration(milliseconds: 200));
       if (!mounted) return;
       // 纹理光栅很快，这里只留一点余量给 raster 线程收尾
       await Future<void>.delayed(const Duration(milliseconds: 4));
@@ -305,7 +316,9 @@ class _PrivacyMaskState extends State<_PrivacyMask> {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: Colors.white.withValues(alpha: 0.14),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.35), width: 1.2),
+                    border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.35),
+                        width: 1.2),
                   ),
                   alignment: Alignment.center,
                   child: icon != null
@@ -319,7 +332,8 @@ class _PrivacyMaskState extends State<_PrivacyMask> {
                             filterQuality: FilterQuality.medium,
                           ),
                         )
-                      : const Icon(Icons.visibility_off_outlined, size: 46, color: Colors.white),
+                      : const Icon(Icons.visibility_off_outlined,
+                          size: 46, color: Colors.white),
                 ),
                 // 右下角闭眼徽标：明确表达「内容已隐藏」
                 Positioned(
@@ -334,7 +348,8 @@ class _PrivacyMaskState extends State<_PrivacyMask> {
                       border: Border.all(color: Colors.white, width: 2),
                     ),
                     alignment: Alignment.center,
-                    child: const Icon(Icons.visibility_off, size: 19, color: Colors.white),
+                    child: const Icon(Icons.visibility_off,
+                        size: 19, color: Colors.white),
                   ),
                 ),
               ],

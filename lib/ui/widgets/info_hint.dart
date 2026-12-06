@@ -11,6 +11,7 @@ class InfoHint extends StatelessWidget {
   final String? title;
   final double size;
   final Color? color;
+  final double tapTargetSize;
 
   const InfoHint({
     super.key,
@@ -18,19 +19,27 @@ class InfoHint extends StatelessWidget {
     this.title,
     this.size = 15,
     this.color,
+    this.tapTargetSize = 0,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: () => _show(context),
-      borderRadius: BorderRadius.circular(20),
-      child: Padding(
-        padding: const EdgeInsets.all(2),
-        child: Icon(
-          Icons.info_outline,
-          size: size,
-          color: color ?? kTextHint,
+    return Tooltip(
+      message: title == null ? '查看说明' : '查看$title说明',
+      child: InkWell(
+        onTap: () => _show(context),
+        borderRadius: BorderRadius.circular(24),
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(minWidth: tapTargetSize, minHeight: tapTargetSize),
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: Icon(Icons.info_outline,
+                    size: size, color: color ?? kTextHint)),
+          ),
         ),
       ),
     );
@@ -40,15 +49,44 @@ class InfoHint extends StatelessWidget {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(title ?? '说明', style: const TextStyle(fontSize: 15)),
+        title: Text(title ?? '说明',
+            style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                color: kTextPrimary)),
         content: SingleChildScrollView(
-          child: Text(text, style: const TextStyle(fontSize: 13, height: 1.7)),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: kSurface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: kDivider),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 3,
+                  constraints: const BoxConstraints(minHeight: 42),
+                  decoration: BoxDecoration(
+                      color: kSeed, borderRadius: BorderRadius.circular(3)),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Text(text,
+                      style: TextStyle(
+                          fontSize: 14,
+                          height: 1.75,
+                          letterSpacing: .1,
+                          color: kTextBody)),
+                ),
+              ],
+            ),
+          ),
         ),
         actions: [
           FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('知道了'),
-          ),
+              onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
         ],
       ),
     );

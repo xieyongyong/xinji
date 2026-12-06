@@ -8,10 +8,13 @@ import '../core/app_settings.dart';
 import '../core/crash_log.dart';
 import '../data/models.dart';
 import '../ocr/ocr_service.dart';
+import '../ocr/ocr_progress.dart';
 import '../state/app_state.dart';
 import 'review_page.dart';
+import 'image_queue_page.dart';
 import 'theme.dart';
 import 'widgets/app_tip.dart';
+import 'widgets/import_progress_panel.dart';
 import 'widgets/period_picker.dart';
 
 /// 导入入口：选图 / 拍照 / 手动
@@ -26,6 +29,8 @@ class _ImportPageState extends State<ImportPage> {
   String _recordType = kTypeMonthly;
   bool _busy = false;
   String _busyText = '';
+  String _busyDetail = '';
+  double? _busyProgress;
   final ImagePicker _picker = ImagePicker();
 
   /// 这笔工资属于哪个月：默认当前月，用户可先改好再选图
@@ -68,7 +73,7 @@ class _ImportPageState extends State<ImportPage> {
       // 跟 OCR 一点关系都没有，所以之前怎么优化识别都还是闪退。
       final files = await _picker.pickMultiImage();
       if (files.isEmpty) return;
-      await _process(files.map((e) => File(e.path)).toList());
+      await _confirmImages(files.map((e) => e.path).toList());
     } catch (e) {
       _error('打开相册失败：$e');
     }
@@ -78,7 +83,7 @@ class _ImportPageState extends State<ImportPage> {
     try {
       final file = await _picker.pickImage(source: ImageSource.camera);
       if (file == null) return;
-      await _process([File(file.path)]);
+      await _confirmImages([file.path]);
     } catch (e) {
       _error('拍照失败：$e');
     }
@@ -90,6 +95,49 @@ class _ImportPageState extends State<ImportPage> {
     showTip(context, msg);
   }
 
+  Future<void> _confirmImages(List<String> paths) async {
+    if (!mounted) return;
+    final picked = await Navigator.push<List<String>>(context,
+        MaterialPageRoute(builder: (_) => ImageQueuePage(paths: paths)));
+    if (!mounted || picked == null || picked.isEmpty) return;
+    await _process(picked.map(File.new).toList());
+  }
+
+  void _onOcrProgress(OcrProgress progress) {
+    if (!mounted || !_busy) return;
+    setState(() {
+      final count = progress.imageCount;
+      final current = progress.imageIndex + 1;
+      _busyProgress = progress.fraction;
+      switch (progress.stage) {
+        case 'parsing':
+          _busyText = '步骤 3/3 · 整理识别结果';
+          _busyDetail = '正在解析第 $current/$count 张的工资字段';
+          break;
+        case 'merging':
+          _busyText = '步骤 3/3 · 整理识别结果';
+          _busyDetail = '正在合并明细、去除重复行并核对合计';
+          break;
+        case 'initializing':
+          _busyText = '步骤 2/3 · 识别文字';
+          _busyDetail = '正在准备识别引擎，首次使用可能稍久';
+          _busyProgress = null;
+          break;
+        default:
+          _busyText = '步骤 2/3 · 识别文字';
+          final finished = '已完成 ${progress.completedImages}/$count 张';
+          if (progress.stage == 'preparing') {
+            _busyDetail = '$finished\n正在分块处理第 $current 张图片';
+          } else if (progress.stage == 'recognizing') {
+            _busyDetail =
+                '$finished\n第 $current 张：已识别 ${progress.completedTiles}/${progress.totalTiles} 块';
+          } else {
+            _busyDetail = finished;
+          }
+      }
+    });
+  }
+
   /// 收图 -> 压缩入库 -> 逐张 OCR -> 合并 -> 进校对页
   ///
   /// 容错原则：**识别失败不等于流程失败**。图片已经存进私有目录了，
@@ -98,7 +146,9 @@ class _ImportPageState extends State<ImportPage> {
     if (_busy) return;
     setState(() {
       _busy = true;
-      _busyText = '正在保存图片…';
+      _busyText = '步骤 1/3 · 保存图片';
+      _busyDetail = '正在保存第 1/${files.length} 张';
+      _busyProgress = 0;
     });
 
     final state = context.read<AppState>();
@@ -109,13 +159,18 @@ class _ImportPageState extends State<ImportPage> {
     try {
       for (var i = 0; i < files.length; i++) {
         if (!mounted) return;
-        setState(() => _busyText = '正在处理第 ${i + 1}/${files.length} 张…');
+        setState(() => _busyDetail = '正在保存第 ${i + 1}/${files.length} 张');
         originals.add(files[i].path);
         paths.add(await state.importImage(
           files[i],
           i,
           compress: settings.compressImages,
         ));
+        if (!mounted) return;
+        setState(() {
+          _busyProgress = (i + 1) / files.length;
+          _busyDetail = '已保存 ${i + 1}/${files.length} 张';
+        });
       }
     } catch (e) {
       _error('保存图片失败：$e');
@@ -123,7 +178,11 @@ class _ImportPageState extends State<ImportPage> {
     }
 
     if (!mounted) return;
-    setState(() => _busyText = files.length > 1 ? '正在合并 ${files.length} 张截图…' : '正在识别文字…');
+    setState(() {
+      _busyText = '步骤 2/3 · 识别文字';
+      _busyDetail = '正在启动离线识别服务';
+      _busyProgress = null;
+    });
 
     RecognizeOutcome? outcome;
     String? failReason;
@@ -133,6 +192,7 @@ class _ImportPageState extends State<ImportPage> {
         originals,
         keepPaths: paths,
         deWatermark: settings.deWatermark,
+        onProgress: _onOcrProgress,
       );
     } catch (e) {
       failReason = e is OcrException ? e.message : '$e';
@@ -202,9 +262,12 @@ class _ImportPageState extends State<ImportPage> {
           ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
             children: [
-              Text('记录类型', style: TextStyle(fontSize: 13, color: kTextSecondary)),
+              Text('记录类型',
+                  style: TextStyle(fontSize: 13, color: kTextSecondary)),
               const SizedBox(height: 8),
               SegmentedButton<String>(
+                showSelectedIcon: false,
+                style: themedSegmentedButtonStyle(context),
                 segments: const [
                   ButtonSegment(
                     value: kTypeMonthly,
@@ -218,7 +281,8 @@ class _ImportPageState extends State<ImportPage> {
                   ),
                 ],
                 selected: {_recordType},
-                onSelectionChanged: (s) => setState(() => _recordType = s.first),
+                onSelectionChanged: (s) =>
+                    setState(() => _recordType = s.first),
               ),
               const SizedBox(height: 16),
               _periodCard(),
@@ -251,7 +315,8 @@ class _ImportPageState extends State<ImportPage> {
                               ),
                             ),
                           );
-                          if (saved == true && context.mounted) Navigator.of(context).pop(true);
+                          if (saved == true && context.mounted)
+                            Navigator.of(context).pop(true);
                         },
                   icon: const Icon(Icons.edit_outlined, size: 18),
                   label: const Text('不用图片，手动录入'),
@@ -265,27 +330,10 @@ class _ImportPageState extends State<ImportPage> {
             Container(
               color: Colors.black.withOpacity(0.35),
               alignment: Alignment.center,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-                decoration: BoxDecoration(
-                  color: kSurface,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(
-                      width: 30,
-                      height: 30,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(_busyText, style: const TextStyle(fontSize: 13.5)),
-                    const SizedBox(height: 4),
-                    Text('全程离线处理，图片不会上传',
-                        style: TextStyle(fontSize: 11.5, color: kTextHint)),
-                  ],
-                ),
+              child: ImportProgressPanel(
+                title: _busyText,
+                detail: _busyDetail,
+                progress: _busyProgress,
               ),
             ),
         ],
@@ -355,10 +403,13 @@ class _ImportPageState extends State<ImportPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  Text(title,
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 3),
                   Text(subtitle,
-                      style: TextStyle(fontSize: 12, color: kTextSecondary, height: 1.4)),
+                      style: TextStyle(
+                          fontSize: 12, color: kTextSecondary, height: 1.4)),
                 ],
               ),
             ),
@@ -380,7 +431,8 @@ class _ImportPageState extends State<ImportPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('截图小技巧',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kSeed)),
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w600, color: kSeed)),
           SizedBox(height: 6),
           Text(
             '· 明细太长就分几张截，相邻两张留一两行重叠，合并最准\n'

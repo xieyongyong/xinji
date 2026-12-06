@@ -39,6 +39,8 @@ class PayItemDraft {
 
   /// 来自第几张图（0 起）
   final int? sourceImageIndex;
+  String? sourcePath;
+  List<double>? sourceBounds;
 
   PayItemDraft({
     required this.name,
@@ -47,6 +49,7 @@ class PayItemDraft {
     this.amountCents = 0,
     this.coefficient,
     this.sourceImageIndex,
+    this.sourcePath, this.sourceBounds,
   });
 
   bool get isIncome => category == kCategoryIncome;
@@ -450,6 +453,7 @@ class MergeEngine {
       amountCents: isCoefficient ? 0 : (row.amountCents ?? 0).abs(),
       coefficient: row.coefficient,
       sourceImageIndex: row.imageIndex,
+      sourceBounds: row.sourceBounds,
     );
   }
 

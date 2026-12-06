@@ -9,12 +9,27 @@ plugins {
 }
 
 // ---------------------------------------------------------------- 签名配置
-// key.properties 存在 → 用固定签名；不存在 → 退回 debug 签名（能编译，但换机不能覆盖安装）
+// 本地读取被忽略的 key.properties，CI 从环境变量注入原签名。
+// Release 缺少签名必须失败，不能悄悄退回 debug 签名导致无法覆盖升级。
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 val hasKeystore = keystorePropertiesFile.exists()
 if (hasKeystore) {
     FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+}
+val signingStoreFile = System.getenv("XINJI_KEYSTORE_PATH") ?: keystoreProperties.getProperty("storeFile")
+val signingStorePassword = System.getenv("XINJI_KEYSTORE_PASSWORD") ?: keystoreProperties.getProperty("storePassword")
+val signingKeyAlias = System.getenv("XINJI_KEY_ALIAS") ?: keystoreProperties.getProperty("keyAlias")
+val signingKeyPassword = System.getenv("XINJI_KEY_PASSWORD") ?: keystoreProperties.getProperty("keyPassword")
+val hasSigning = listOf(signingStoreFile, signingStorePassword, signingKeyAlias, signingKeyPassword)
+    .all { !it.isNullOrBlank() }
+
+gradle.taskGraph.whenReady {
+    if (allTasks.any { it.project == project && it.name in listOf("assembleRelease", "bundleRelease", "packageRelease") }) {
+        if (!hasSigning || !file(signingStoreFile!!).isFile) {
+            throw GradleException("Release 签名缺失，请配置原有签名的本地 key.properties 或 GitHub Actions Secrets；不会使用 debug 签名发版。")
+        }
+    }
 }
 
 android {
@@ -77,22 +92,22 @@ android {
     }
 
     signingConfigs {
-        if (hasKeystore) {
+        if (hasSigning) {
             create("release") {
-                keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["keyPassword"] as String
-                storeFile = file(keystoreProperties["storeFile"] as String)
-                storePassword = keystoreProperties["storePassword"] as String
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+                storeFile = file(signingStoreFile!!)
+                storePassword = signingStorePassword
             }
         }
     }
 
     buildTypes {
         getByName("release") {
-            signingConfig = if (hasKeystore) {
+            signingConfig = if (hasSigning) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                null
             }
             // 不开混淆：RapidOCR4j 的类要被 ONNX Runtime / OpenCV 的 JNI 反射访问，
             // 混淆后容易崩，包大一点换稳定

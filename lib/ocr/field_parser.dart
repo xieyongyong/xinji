@@ -109,6 +109,7 @@ class FieldParser {
     required String filePath,
     required List<RawLine> lines,
     required String rawText,
+    double? imageWidth, double? imageHeight,
   }) {
     final visualRows = LineBuilder.build(lines);
     // 正文行高中位数：用来把「头图大号数字」和正文分开。
@@ -120,7 +121,13 @@ class FieldParser {
     final rows = <ParsedRow>[];
     for (final vr in visualRows) {
       final row = _parseRow(vr, index, ctx, skip, fragments);
-      if (row != null) rows.add(row);
+      if (row != null) {
+        if (imageWidth != null && imageWidth > 0 && imageHeight != null && imageHeight > 0) {
+          row.sourceBounds = [vr.cells.map((c) => c.left).reduce((a,b) => a < b ? a : b) / imageWidth,
+            vr.top / imageHeight, vr.cells.map((c) => c.right).reduce((a,b) => a > b ? a : b) / imageWidth, vr.bottom / imageHeight];
+        }
+        rows.add(row);
+      }
     }
     final period = detectPeriod(visualRows);
     return ParsedImage(

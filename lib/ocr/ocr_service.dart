@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/crash_log.dart';
 import 'native_ocr.dart';
+import 'ocr_progress.dart';
 import 'slip_imaging.dart';
 
 // OcrText / OcrException 定义在 native_ocr.dart，这里转出去，
@@ -26,11 +27,16 @@ class OcrService {
   Future<List<OcrText>> recognizeFiles(
     List<String> paths, {
     bool deWatermark = true,
+    void Function(OcrProgress)? onProgress,
   }) async {
     if (paths.isEmpty) return const <OcrText>[];
 
     CrashLog.note('开始识别 ${paths.length} 张图');
-    final result = await NativeOcr.recognize(paths, deWatermark: deWatermark);
+    final result = await NativeOcr.recognize(
+      paths,
+      deWatermark: deWatermark,
+      onProgress: onProgress,
+    );
     if (result.length != paths.length) {
       throw OcrException(
         '识别结果和图片数量对不上（${result.length}/${paths.length}），请重试',
@@ -107,7 +113,8 @@ class OcrService {
             output = img.copyResize(decoded,
                 width: 1600, interpolation: img.Interpolation.linear);
           }
-          await File(targetPath).writeAsBytes(img.encodeJpg(output, quality: 88));
+          await File(targetPath)
+              .writeAsBytes(img.encodeJpg(output, quality: 88));
           return targetPath;
         }
       }

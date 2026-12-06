@@ -45,6 +45,7 @@ class OcrService : Service() {
     companion object {
         const val MSG_RECOGNIZE = 11
         const val MSG_RESULT = 12
+        const val MSG_PROGRESS = 13
         const val EXTRA_PATHS = "paths"
         const val EXTRA_PAYLOAD = "payload"
 
@@ -98,7 +99,8 @@ class OcrService : Service() {
                 val paths = msg.data?.getStringArrayList(EXTRA_PATHS) ?: arrayListOf()
                 val clean = msg.data?.getBoolean(EXTRA_CLEAN, true) ?: true
                 val reply = msg.replyTo
-                dispatcher.execute { runRecognition(paths, clean, reply) }
+                val job = msg.arg1
+                dispatcher.execute { runRecognition(paths, clean, reply, job) }
                 true
             }
 
@@ -125,12 +127,58 @@ class OcrService : Service() {
 
     // ------------------------------------------------------------ 识别主流程
 
+    /** Parallel workers report into one serialized, monotonic batch snapshot. */
+    private class RecognitionProgress(
+        private val reply: Messenger?,
+        private val job: Int,
+        private val imageCount: Int,
+    ) {
+        private val completed = IntArray(imageCount)
+        private val totals = IntArray(imageCount)
+        private val finished = BooleanArray(imageCount)
+
+        @Synchronized
+        fun update(stage: String, index: Int = -1, blocks: Int = 0, total: Int = 0) {
+            if (index in 0 until imageCount) {
+                if (total > 0) totals[index] = total
+                completed[index] = maxOf(completed[index], blocks)
+                if (stage == "imageDone") finished[index] = true
+            }
+            val fraction = if (imageCount == 0) 0.0 else (0 until imageCount).sumOf { i ->
+                when {
+                    finished[i] -> 1.0
+                    totals[i] > 0 -> completed[i].toDouble() / totals[i]
+                    else -> 0.0
+                }
+            } / imageCount
+            try {
+                val message = Message.obtain(null, MSG_PROGRESS)
+                message.arg1 = job
+                message.data = Bundle().apply {
+                    putString("stage", stage)
+                    putInt("imageIndex", index)
+                    putInt("imageCount", imageCount)
+                    putInt("completedImages", finished.count { it })
+                    putInt("completedTiles", if (index >= 0) completed[index] else 0)
+                    putInt("totalTiles", if (index >= 0) totals[index] else 0)
+                    putDouble("fraction", fraction.coerceIn(0.0, 1.0))
+                }
+                reply?.send(message)
+            } catch (_: Exception) {
+                // Progress delivery is optional; it must never fail recognition.
+            }
+        }
+    }
+
     private fun runRecognition(
         paths: List<String>,
         clean: Boolean,
-        reply: Messenger?
+        reply: Messenger?,
+        job: Int,
     ) {
+        val progress = RecognitionProgress(reply, job, paths.size)
         val payload = try {
+            progress.update("initializing")
             // 自检只跑一次且必须串行（此时还没分发并行任务），先做掉。
             selfTest()
 
@@ -142,7 +190,11 @@ class OcrService : Service() {
             for ((i, path) in paths.withIndex()) {
                 worker.execute {
                     try {
-                        results[i] = recognizeImage(path, i, clean)
+                        progress.update("preparing", i)
+                        results[i] = recognizeImage(path, i, clean) { completed, total ->
+                            progress.update("recognizing", i, completed, total)
+                        }
+                        progress.update("imageDone", i)
                     } catch (t: Throwable) {
                         errors[i] = t
                     } finally {
@@ -167,6 +219,7 @@ class OcrService : Service() {
 
         try {
             val msg = Message.obtain(null, MSG_RESULT)
+            msg.arg1 = job
             msg.data = Bundle().apply { putString(EXTRA_PAYLOAD, payload) }
             reply?.send(msg)
         } catch (t: Throwable) {
@@ -211,7 +264,12 @@ class OcrService : Service() {
         }
     }
 
-    private fun recognizeImage(path: String, index: Int, clean: Boolean): JSONObject {
+    private fun recognizeImage(
+        path: String,
+        index: Int,
+        clean: Boolean,
+        onProgress: (Int, Int) -> Unit,
+    ): JSONObject {
         val dir = File(cacheDir, "ocrtiles")
         if (!dir.exists()) dir.mkdirs()
         val tag = "o${System.currentTimeMillis()}_$index"
@@ -228,6 +286,7 @@ class OcrService : Service() {
             clean = clean
         )
         trace("图$index 分成 ${tiles.size} 块")
+        onProgress(0, tiles.size)
 
         val lines = JSONArray()
         val text = StringBuilder()
@@ -287,6 +346,7 @@ class OcrService : Service() {
                             .put(hit.bottom.toInt() + top)
                     )
                 }
+                onProgress(ti + 1, tiles.size)
             }
         } finally {
             for (tile in tiles) {
@@ -299,6 +359,8 @@ class OcrService : Service() {
 
         trace("图$index 识别结束 ${lines.length()} 行")
         return JSONObject().put("text", text.toString()).put("lines", lines)
+            .put("width", tiles.maxOfOrNull { (it["width"] as Number).toInt() } ?: 0)
+            .put("height", tiles.maxOfOrNull { (it["top"] as Number).toInt() + (it["height"] as Number).toInt() } ?: 0)
     }
 
     /** 把技术异常翻译成用户能看懂的一句话 */

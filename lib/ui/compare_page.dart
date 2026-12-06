@@ -7,6 +7,7 @@ import '../data/models.dart';
 import '../state/app_state.dart';
 import '../stats/salary_stats.dart';
 import 'theme.dart';
+import 'widgets/comparison_change_card.dart';
 
 /// 两期逐项对比：看出哪一项多了、哪一项少了。
 ///
@@ -73,19 +74,19 @@ class _ComparePageState extends State<ComparePage> {
 
     if (periods.length < 2) {
       return Scaffold(
-        appBar: AppBar(title: const Text('月份对比')),
+        appBar: AppBar(title: const Text('工资对比')),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(32),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _modeSwitch(),
+                const SizedBox(height: 20),
                 Icon(Icons.compare_arrows, size: 40, color: kTextFaint),
                 const SizedBox(height: 14),
                 Text(
-                  periods.isEmpty
-                      ? '还没有月度工资记录'
-                      : '只有一个月的数据，至少要两个月才能对比',
+                  periods.isEmpty ? '还没有月度工资记录' : '只有一个月的数据，至少要两个月才能对比',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                       fontSize: 13.5, color: kTextSecondary, height: 1.6),
@@ -98,9 +99,11 @@ class _ComparePageState extends State<ComparePage> {
     }
 
     final keys = periods.map(_keyOf).toList();
-    final bKey = _keyB != null && keys.contains(_keyB) ? _keyB! : _defaultB(periods);
-    final aKey =
-        _keyA != null && keys.contains(_keyA) && _keyA != bKey ? _keyA! : _defaultA(keys, bKey);
+    final bKey =
+        _keyB != null && keys.contains(_keyB) ? _keyB! : _defaultB(periods);
+    final aKey = _keyA != null && keys.contains(_keyA) && _keyA != bKey
+        ? _keyA!
+        : _defaultA(keys, bKey);
 
     final a = periods.firstWhere((m) => _keyOf(m) == aKey);
     final b = periods.firstWhere((m) => _keyOf(m) == bKey);
@@ -108,7 +111,7 @@ class _ComparePageState extends State<ComparePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: _modeSwitch(),
+        title: const Text('工资对比'),
         bottom: employerName == null
             ? null
             : PreferredSize(
@@ -123,6 +126,8 @@ class _ComparePageState extends State<ComparePage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
         children: [
+          _modeSwitch(),
+          const SizedBox(height: 16),
           _pickerRow(periods, aKey, bKey),
           const SizedBox(height: 14),
           _headlineCard(cmp),
@@ -182,16 +187,31 @@ class _ComparePageState extends State<ComparePage> {
     return Row(
       children: [
         Expanded(
-          child: _periodField('对比基准（早）', aKey, bKey, periods,
-              (v) => setState(() => _keyA = v)),
+          child: _periodField(
+              '基准期', aKey, bKey, periods, (v) => setState(() => _keyA = v)),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 16, 10, 0),
-          child: Icon(Icons.arrow_forward, size: 18, color: kTextHint),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: SizedBox(
+            width: 38,
+            height: 38,
+            child: IconButton.filledTonal(
+                tooltip: '交换两期',
+                style: IconButton.styleFrom(
+                  backgroundColor: kSurfaceAlt,
+                  foregroundColor: kTextBody,
+                  padding: EdgeInsets.zero,
+                ),
+                icon: const Icon(Icons.swap_horiz, size: 19),
+                onPressed: () => setState(() {
+                      _keyA = bKey;
+                      _keyB = aKey;
+                    })),
+          ),
         ),
         Expanded(
-          child: _periodField('对比月份（晚）', bKey, aKey, periods,
-              (v) => setState(() => _keyB = v)),
+          child: _periodField(
+              '对比期', bKey, aKey, periods, (v) => setState(() => _keyB = v)),
         ),
       ],
     );
@@ -239,6 +259,12 @@ class _ComparePageState extends State<ComparePage> {
             ),
           ),
         ),
+        const SizedBox(height: 6),
+        FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child:
+                Text(displayCents(m.monthlyNet), style: moneyStyle(size: 18))),
       ],
     );
   }
@@ -273,7 +299,8 @@ class _ComparePageState extends State<ComparePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('选择月份',
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 10),
                 if (years.length > 1)
                   SizedBox(
@@ -299,8 +326,9 @@ class _ComparePageState extends State<ComparePage> {
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: selected ? Colors.white : kTextMedium,
-                                fontWeight:
-                                    selected ? FontWeight.w600 : FontWeight.normal,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.normal,
                               ),
                             ),
                           ),
@@ -353,7 +381,7 @@ class _ComparePageState extends State<ComparePage> {
       onTap: enabled ? () => Navigator.pop(sheetCtx, key) : null,
       child: Container(
         decoration: BoxDecoration(
-          color: enabled ? (selected ? kInfoBg : kSurfaceAlt) : Colors.transparent,
+          color: enabled ? (selected ? kSeed : kSurface) : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: selected && enabled ? kSeed : Colors.transparent,
@@ -367,7 +395,11 @@ class _ComparePageState extends State<ComparePage> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: enabled ? FontWeight.w600 : FontWeight.normal,
-                color: enabled ? kTextPrimary : kTextFaint,
+                color: selected && enabled
+                    ? Colors.white
+                    : enabled
+                        ? kTextPrimary
+                        : kTextFaint,
               ),
             ),
             const SizedBox(height: 2),
@@ -379,7 +411,11 @@ class _ComparePageState extends State<ComparePage> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 10,
-                color: enabled ? kTextHint : kTextFaint,
+                color: selected && enabled
+                    ? Colors.white.withValues(alpha: .8)
+                    : enabled
+                        ? kTextHint
+                        : kTextFaint,
               ),
             ),
           ],
@@ -388,78 +424,120 @@ class _ComparePageState extends State<ComparePage> {
     );
   }
 
-  Widget _headlineCard(MonthComparison c) {
-    final up = c.netDiff > 0;
-    final color = _settings.diffColor(c.netDiff);
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: kSurfaceAlt,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kBorder),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            c.netDiff == 0
-                ? Icons.drag_handle
-                : (up ? Icons.trending_up : Icons.trending_down),
-            color: color,
-            size: 22,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              c.headline,
-              style: TextStyle(
-                  fontSize: 13.5, height: 1.6, color: color, fontWeight: FontWeight.w500),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _headlineCard(MonthComparison c) =>
+      ComparisonChangeCard(difference: c.netDiff);
 
   Widget _totalsCompare(MonthComparison c) {
-    Widget row(String label, int a, int b, int diff) {
-      final color = _settings.diffColor(diff);
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 62,
-              child:
-                  Text(label, style: TextStyle(fontSize: 12.5, color: kTextSecondary)),
-            ),
-            Expanded(
-              child: Text(
-                '${displayCents(a)} → ${displayCents(b)}',
-                style: TextStyle(fontSize: 13, color: kTextBody),
-              ),
-            ),
-            Text(
-              diff == 0 ? '持平' : displayCents(diff, withSign: true),
-              style: TextStyle(
-                  fontSize: 13, color: color, fontWeight: FontWeight.w600),
-            ),
-          ],
-        ),
-      );
-    }
-
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: cardDecoration(),
-      child: Column(
-        children: [
-          row('应发', c.a.monthlyGross, c.b.monthlyGross, c.grossDiff),
-          const Divider(height: 16),
-          row('代扣', c.a.monthlyDeduction, c.b.monthlyDeduction, c.deductionDiff),
-          const Divider(height: 16),
-          row('实发', c.a.monthlyNet, c.b.monthlyNet, c.netDiff),
-        ],
+      child: _comparisonTable([
+        ('应发', c.a.monthlyGross, c.b.monthlyGross),
+        ('代扣', c.a.monthlyDeduction, c.b.monthlyDeduction),
+        ('实发', c.a.monthlyNet, c.b.monthlyNet),
+      ]),
+    );
+  }
+
+  Widget _comparisonTable(List<(String, int, int)> rows) {
+    Widget cell(String text,
+            {TextAlign align = TextAlign.right, TextStyle? style}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: align,
+            style: style,
+          ),
+        );
+
+    Widget amountCell(String text, TextStyle style) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(text, maxLines: 1, style: style),
+            ),
+          ),
+        );
+
+    return Table(
+      columnWidths: const {
+        0: FixedColumnWidth(50),
+        1: FlexColumnWidth(1),
+        2: FlexColumnWidth(1),
+        3: FlexColumnWidth(1),
+      },
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      border: TableBorder(
+        horizontalInside: BorderSide(color: kDivider, width: .7),
       ),
+      children: [
+        TableRow(
+          children: [
+            cell('项目',
+                align: TextAlign.left,
+                style: TextStyle(
+                    fontSize: 11.5,
+                    color: kTextBody,
+                    fontWeight: FontWeight.w600)),
+            cell('基准期',
+                style: TextStyle(
+                    fontSize: 11.5,
+                    color: kTextBody,
+                    fontWeight: FontWeight.w600)),
+            cell('对比期',
+                style: TextStyle(
+                    fontSize: 11.5,
+                    color: kTextBody,
+                    fontWeight: FontWeight.w600)),
+            cell('差额',
+                style: TextStyle(
+                    fontSize: 11.5, color: kSeed, fontWeight: FontWeight.w700)),
+          ],
+        ),
+        for (final (label, before, after) in rows)
+          TableRow(
+            children: [
+              cell(label,
+                  align: TextAlign.left,
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      color: label == '实发' ? kTextPrimary : kTextBody,
+                      fontWeight:
+                          label == '实发' ? FontWeight.w700 : FontWeight.w600)),
+              amountCell(
+                displayCents(before),
+                moneyStyle(
+                    size: label == '实发' ? 13 : 12,
+                    weight: label == '实发' ? FontWeight.w700 : FontWeight.w500,
+                    color: label == '实发' ? kSeed : kTextPrimary),
+              ),
+              amountCell(
+                displayCents(after),
+                moneyStyle(
+                    size: label == '实发' ? 13 : 12,
+                    weight: label == '实发' ? FontWeight.w700 : FontWeight.w500,
+                    color: label == '实发' ? kSeed : kTextPrimary),
+              ),
+              amountCell(
+                after == before
+                    ? '持平'
+                    : displayCents(after - before, withSign: true),
+                moneyStyle(
+                  size: 11.5,
+                  color: after == before
+                      ? kTextHint
+                      : _settings.diffColor(after - before),
+                ),
+              ),
+            ],
+          ),
+      ],
     );
   }
 
@@ -470,8 +548,10 @@ class _ComparePageState extends State<ComparePage> {
     required String emptyHint,
   }) {
     // 有变化的默认展开；无变化的默认收起，点一下才看得到具体哪几项没动
-    final changed = diffs.where((d) => d.diff != 0 || d.isNew || d.isGone).toList();
-    final unchanged = diffs.where((d) => !(d.diff != 0 || d.isNew || d.isGone)).toList();
+    final changed =
+        diffs.where((d) => d.diff != 0 || d.isNew || d.isGone).toList();
+    final unchanged =
+        diffs.where((d) => !(d.diff != 0 || d.isNew || d.isGone)).toList();
     final expanded = _expandedGroups.contains(title);
 
     return _cardShell(
@@ -482,7 +562,8 @@ class _ComparePageState extends State<ComparePage> {
         if (changed.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text(emptyHint, style: TextStyle(fontSize: 12.5, color: kTextHint)),
+            child: Text(emptyHint,
+                style: TextStyle(fontSize: 12.5, color: kTextHint)),
           ),
         for (final d in changed) _diffRow(d),
         if (unchanged.isNotEmpty) ...[
@@ -524,7 +605,8 @@ class _ComparePageState extends State<ComparePage> {
               expanded ? '收起无变化项目' : '查看 $count 项无变化项目',
               style: TextStyle(fontSize: 11.8, color: kSeed),
             ),
-            Icon(expanded ? Icons.expand_less : Icons.expand_more, size: 15, color: kSeed),
+            Icon(expanded ? Icons.expand_less : Icons.expand_more,
+                size: 15, color: kSeed),
           ],
         ),
       ),
@@ -548,12 +630,13 @@ class _ComparePageState extends State<ComparePage> {
               Container(
                 width: 3,
                 height: 14,
-                decoration:
-                    BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+                decoration: BoxDecoration(
+                    color: color, borderRadius: BorderRadius.circular(2)),
               ),
               const SizedBox(width: 8),
               Text(title,
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w600)),
               const Spacer(),
               Text(trailing,
                   style: TextStyle(fontSize: 11.5, color: kTextSecondary)),
@@ -575,12 +658,12 @@ class _ComparePageState extends State<ComparePage> {
 
     String subtitle;
     if (d.isNew) {
-      subtitle = '上月没有这项';
+      subtitle = '基准期没有这项';
     } else if (d.isGone) {
-      subtitle = '本月没有 · 上月 ${displayCents(d.aCents)}';
+      subtitle = '对比期没有 · 基准期 ${displayCents(d.aCents)}';
     } else {
       subtitle = '${displayCents(d.aCents)} → ${displayCents(d.bCents)}'
-          '${d.changeRate != null ? '  ${(d.changeRate! * 100).toStringAsFixed(1)}%' : ''}';
+          '${!kMaskAmounts && d.changeRate != null ? '  ${(d.changeRate! * 100).toStringAsFixed(1)}%' : ''}';
     }
 
     return Padding(
@@ -597,7 +680,8 @@ class _ComparePageState extends State<ComparePage> {
                   style: TextStyle(
                     fontSize: 13,
                     color: kTextPrimary,
-                    fontWeight: d.isNotable ? FontWeight.w600 : FontWeight.normal,
+                    fontWeight:
+                        d.isNotable ? FontWeight.w600 : FontWeight.normal,
                   ),
                 ),
                 Text(
@@ -698,7 +782,7 @@ class _ComparePageState extends State<ComparePage> {
     } else if (d.isNew) {
       right = '新增 ${d.b!.toStringAsFixed(2)}';
     } else if (d.isGone) {
-      right = '本月无 · 上月 ${d.a!.toStringAsFixed(2)}';
+      right = '对比期无 · 基准期 ${d.a!.toStringAsFixed(2)}';
     } else {
       right = '${d.diff > 0 ? '+' : ''}${d.diff.toStringAsFixed(2)}';
     }
@@ -728,7 +812,8 @@ class _ComparePageState extends State<ComparePage> {
           ),
           Text(
             right,
-            style: TextStyle(fontSize: 13, color: color, fontWeight: FontWeight.w600),
+            style: TextStyle(
+                fontSize: 13, color: color, fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -797,8 +882,7 @@ class _ComparePageState extends State<ComparePage> {
             ),
           ),
           if (d.changed)
-            Text('已变化',
-                style: TextStyle(fontSize: 10.5, color: kSeed)),
+            Text('已变化', style: TextStyle(fontSize: 10.5, color: kSeed)),
         ],
       ),
     );
@@ -809,10 +893,7 @@ class _ComparePageState extends State<ComparePage> {
   Widget _modeSwitch() {
     return SegmentedButton<bool>(
       showSelectedIcon: false,
-      style: const ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
+      style: themedSegmentedButtonStyle(context),
       segments: const [
         ButtonSegment(value: false, label: Text('月度工资')),
         ButtonSegment(value: true, label: Text('奖金')),
@@ -833,23 +914,29 @@ class _ComparePageState extends State<ComparePage> {
     final ids = extras.map((r) => r.id).whereType<int>().toList();
 
     Widget empty(String msg) => Scaffold(
-          appBar: AppBar(title: _modeSwitch(), bottom: employerName == null
-              ? null
-              : PreferredSize(
-                  preferredSize: const Size.fromHeight(20),
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text('$employerName · 两笔奖金逐项对比',
-                        style: TextStyle(fontSize: 11.5, color: kTextSecondary)),
-                  ),
-                )),
+          appBar: AppBar(
+              title: const Text('工资对比'),
+              bottom: employerName == null
+                  ? null
+                  : PreferredSize(
+                      preferredSize: const Size.fromHeight(20),
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text('$employerName · 两笔奖金逐项对比',
+                            style: TextStyle(
+                                fontSize: 11.5, color: kTextSecondary)),
+                      ),
+                    )),
           body: Center(
             child: Padding(
               padding: const EdgeInsets.all(32),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.card_giftcard_outlined, size: 40, color: kTextFaint),
+                  _modeSwitch(),
+                  const SizedBox(height: 20),
+                  Icon(Icons.card_giftcard_outlined,
+                      size: 40, color: kTextFaint),
                   const SizedBox(height: 14),
                   Text(msg,
                       textAlign: TextAlign.center,
@@ -862,27 +949,25 @@ class _ComparePageState extends State<ComparePage> {
         );
 
     if (extras.length < 2) {
-      return empty(extras.isEmpty
-          ? '还没有奖金 / 额外收入记录'
-          : '只有一笔奖金，至少要两笔才能对比');
+      return empty(extras.isEmpty ? '还没有奖金 / 额外收入记录' : '只有一笔奖金，至少要两笔才能对比');
     }
 
     // 默认 B 取最新一笔，A 取次新；无效 id（如新记录还没存库）回退到默认
-    final bId = _extraIdB != null && ids.contains(_extraIdB)
-        ? _extraIdB!
-        : ids.first;
+    final bId =
+        _extraIdB != null && ids.contains(_extraIdB) ? _extraIdB! : ids.first;
     final aId = _extraIdA != null && ids.contains(_extraIdA) && _extraIdA != bId
         ? _extraIdA!
         : (ids.length > 1 ? ids[1] : ids.first);
 
     final a = extras.firstWhere((r) => r.id == aId);
     final b = extras.firstWhere((r) => r.id == bId);
+    final comparison = StatsBuilder.compareRecords(a, b);
     final diff = b.netCents - a.netCents;
     final color = _settings.diffColor(diff);
 
     return Scaffold(
       appBar: AppBar(
-        title: _modeSwitch(),
+        title: const Text('工资对比'),
         bottom: employerName == null
             ? null
             : PreferredSize(
@@ -897,58 +982,71 @@ class _ComparePageState extends State<ComparePage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
         children: [
+          _modeSwitch(),
+          const SizedBox(height: 16),
           Row(
             children: [
               Expanded(
-                  child: _extraField('对比基准（早）', a, extras, bId,
+                  child: _extraField('基准期', a, extras, bId,
                       (v) => setState(() => _extraIdA = v))),
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 16, 10, 0),
-                child: Icon(Icons.arrow_forward, size: 18, color: kTextHint),
+                child: IconButton(
+                    tooltip: '交换两期',
+                    icon: const Icon(Icons.swap_horiz),
+                    onPressed: () => setState(() {
+                          _extraIdA = bId;
+                          _extraIdB = aId;
+                        })),
               ),
               Expanded(
-                  child: _extraField('对比奖金（晚）', b, extras, aId,
+                  child: _extraField('对比期', b, extras, aId,
                       (v) => setState(() => _extraIdB = v))),
             ],
           ),
           const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: kSeed,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(diff == 0 ? '两笔实发持平' : (diff > 0 ? '后一笔多拿' : '后一笔少拿'),
-                    style: TextStyle(
-                        fontSize: 12, color: Colors.white.withOpacity(0.85))),
-                const SizedBox(height: 6),
-                Text(displayCents(diff, withSign: true),
-                    style: moneyStyle(size: 28, color: Colors.white)),
-              ],
-            ),
-          ),
+          ComparisonChangeCard(difference: diff),
           const SizedBox(height: 14),
           _cardShell(
             title: '金额变化',
             color: color,
             trailing: '实发差额',
             children: [
-              _extraRow('应发', a.grossCents, b.grossCents),
-              const Divider(height: 16),
-              _extraRow('代扣', a.deductionCents, b.deductionCents),
-              const Divider(height: 16),
-              _extraRow('实发', a.netCents, b.netCents),
+              _comparisonTable([
+                ('应发', a.grossCents, b.grossCents),
+                ('代扣', a.deductionCents, b.deductionCents),
+                ('实发', a.netCents, b.netCents),
+              ])
             ],
           ),
           const SizedBox(height: 14),
+          _diffCard(
+              title: '收入项变化',
+              color: kIncomeFg,
+              diffs: comparison.incomeDiffs,
+              emptyHint: '两期收入项目完全相同'),
+          const SizedBox(height: 14),
+          _diffCard(
+              title: '扣款项变化',
+              color: kDeductionFg,
+              diffs: comparison.deductionDiffs,
+              emptyHint: '两期扣款项目完全相同'),
+          const SizedBox(height: 14),
+          if (comparison.coefDiffs.isNotEmpty ||
+              comparison.derivedDiffs.isNotEmpty) ...[
+            _metricCard(comparison),
+            const SizedBox(height: 14)
+          ],
+          if (comparison.infoDiffs.isNotEmpty) ...[
+            _infoCard(comparison.infoDiffs),
+            const SizedBox(height: 14)
+          ],
           _cardShell(
             title: '基本信息',
             color: kSeed,
             trailing: '两笔对比',
             children: [
+              _extraInfoHeader(),
               _extraInfoRow('名目', a.displayTitle, b.displayTitle),
               _extraInfoRow('期间', '${a.periodYear}-${a.periodMonth}',
                   '${b.periodYear}-${b.periodMonth}'),
@@ -989,7 +1087,8 @@ class _ComparePageState extends State<ComparePage> {
                           title: Text(r.displayTitle,
                               style: const TextStyle(fontSize: 13)),
                           subtitle: Text(displayCents(r.netCents),
-                              style: TextStyle(fontSize: 11.5, color: kTextHint)),
+                              style:
+                                  TextStyle(fontSize: 11.5, color: kTextHint)),
                           onTap: () => Navigator.pop(ctx, r.id),
                         ),
                   ],
@@ -1024,29 +1123,21 @@ class _ComparePageState extends State<ComparePage> {
     );
   }
 
-  Widget _extraRow(String label, int a, int b) {
-    final diff = b - a;
-    final color = _settings.diffColor(diff);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 48,
-            child: Text(label,
-                style: TextStyle(fontSize: 12.5, color: kTextSecondary)),
-          ),
-          Expanded(
-            child: Text('${displayCents(a)} → ${displayCents(b)}',
-                style: TextStyle(fontSize: 13, color: kTextBody)),
-          ),
-          Text(diff == 0 ? '持平' : displayCents(diff, withSign: true),
-              style: TextStyle(
-                  fontSize: 13, color: color, fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
+  Widget _extraInfoHeader() => Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Row(
+          children: [
+            const SizedBox(width: 48),
+            Expanded(
+                child: Text('基准期',
+                    style: TextStyle(fontSize: 10.5, color: kTextHint))),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text('对比期',
+                    style: TextStyle(fontSize: 10.5, color: kTextHint))),
+          ],
+        ),
+      );
 
   Widget _extraInfoRow(String label, String a, String b) {
     return Padding(

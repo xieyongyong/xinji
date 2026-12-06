@@ -11,14 +11,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 设计取舍（和需求确认时一致）：
 /// - **生物识别为主**：指纹/面容优先，日常几乎不用输 PIN
 /// - **PIN 兜底**：生物识别不可用（湿手、传感器脏、没录入）时用
-/// - **提示语找回**：忘记 PIN 时答对提示语可重设。这是本地 App 唯一可行的找回方式，
-///   代价是提示语必须明文存（要显示在锁屏上）
-/// - PIN 本身**只存加盐哈希，不存明文**
+/// - **恢复答案找回**：答案不显示，只保存加盐哈希；旧版明文在加载时迁移并删除。
+/// - PIN / 恢复答案共用失败限流，避免切换入口绕过等待时间。
 class LockService extends ChangeNotifier {
   static const _kEnabled = 'lock_enabled';
   static const _kPinHash = 'lock_pin_hash';
   static const _kPinSalt = 'lock_pin_salt';
   static const _kHint = 'lock_hint';
+  static const _kRecoveryHash = 'lock_recovery_hash';
+  static const _kRecoverySalt = 'lock_recovery_salt';
+  static const _kFailedAttempts = 'lock_failed_attempts';
+  static const _kRetryAfter = 'lock_retry_after';
   static const _kBioEnabled = 'lock_bio_enabled';
 
   final LocalAuthentication _auth = LocalAuthentication();
@@ -36,19 +39,35 @@ class LockService extends ChangeNotifier {
   bool _enabled = false;
   String? _pinHash;
   String? _pinSalt;
-  String? _hint;
+  String? _recoveryHash;
+  String? _recoverySalt;
+  int _failedAttempts = 0;
+  int _retryAfter = 0;
   bool _bioEnabled = true;
 
   bool get enabled => _enabled;
   bool get bioEnabled => _bioEnabled;
-  String? get hint => _hint;
+  int get retryAfterSeconds {
+    final remaining = _retryAfter - DateTime.now().millisecondsSinceEpoch;
+    return remaining <= 0 ? 0 : (remaining / 1000).ceil();
+  }
 
   Future<void> load() async {
     final sp = await SharedPreferences.getInstance();
     _enabled = sp.getBool(_kEnabled) ?? false;
     _pinHash = sp.getString(_kPinHash);
     _pinSalt = sp.getString(_kPinSalt);
-    _hint = sp.getString(_kHint);
+    _recoveryHash = sp.getString(_kRecoveryHash);
+    _recoverySalt = sp.getString(_kRecoverySalt);
+    _failedAttempts = sp.getInt(_kFailedAttempts) ?? 0;
+    _retryAfter = sp.getInt(_kRetryAfter) ?? 0;
+    // 保留旧用户的恢复答案，但不再向界面暴露明文。
+    final legacyAnswer = sp.getString(_kHint);
+    if ((_recoveryHash == null || _recoverySalt == null) &&
+        legacyAnswer != null && legacyAnswer.trim().isNotEmpty) {
+      await _saveRecoveryAnswer(sp, legacyAnswer);
+    }
+    await sp.remove(_kHint);
     _bioEnabled = sp.getBool(_kBioEnabled) ?? true;
     locked = _enabled;
   }
@@ -69,42 +88,51 @@ class LockService extends ChangeNotifier {
     final sp = await SharedPreferences.getInstance();
     await sp.setString(_kPinSalt, salt);
     await sp.setString(_kPinHash, hash);
-    await sp.setString(_kHint, hintText);
+    await _saveRecoveryAnswer(sp, hintText);
     await sp.setBool(_kBioEnabled, enableBiometric);
     await sp.setBool(_kEnabled, true);
 
     _pinSalt = salt;
     _pinHash = hash;
-    _hint = hintText;
     _bioEnabled = enableBiometric;
     _enabled = true;
     locked = false;
+    await _clearAttempts(sp);
   }
 
-  /// 答对提示语后重设 PIN（旧 PIN 不需要知道）
-  Future<void> resetPinAfterHint({
+  /// 服务层再次验证答案，不能只依靠页面上的“已验证”状态重设 PIN。
+  Future<bool> resetPinWithRecovery({
+    required String answer,
     required String newPin,
-    required String newHint,
+    required String newAnswer,
   }) async {
+    if (!RegExp(r'^\d{4,6}$').hasMatch(newPin) || newAnswer.trim().isEmpty) {
+      throw ArgumentError('PIN 或恢复答案格式不正确');
+    }
+    if (!await verifyRecoveryAnswer(answer)) return false;
     final salt = _randomSalt();
     final hash = _hash(newPin, salt);
     final sp = await SharedPreferences.getInstance();
     await sp.setString(_kPinSalt, salt);
     await sp.setString(_kPinHash, hash);
-    await sp.setString(_kHint, newHint);
+    await _saveRecoveryAnswer(sp, newAnswer);
     _pinSalt = salt;
     _pinHash = hash;
-    _hint = newHint;
     locked = false;
     // 找回 PIN 成功后必须通知，否则全局锁层不会撤掉。
     notifyListeners();
+    return true;
   }
 
-  /// 校验提示语是否答对（忽略大小写与首尾空格）
-  bool checkHint(String answer) {
-    final h = (_hint ?? '').trim();
-    if (h.isEmpty) return false;
-    return h.toLowerCase() == answer.trim().toLowerCase();
+  /// 校验恢复答案（兼容旧版忽略大小写与首尾空格的规则）。
+  Future<bool> verifyRecoveryAnswer(String answer) async {
+    if (retryAfterSeconds > 0) return false;
+    final hash = _recoveryHash;
+    final salt = _recoverySalt;
+    final ok = hash != null && salt != null &&
+        _constantTimeEquals(_hash(answer.trim().toLowerCase(), salt), hash);
+    await _recordAttempt(ok);
+    return ok;
   }
 
   Future<void> disable() async {
@@ -113,16 +141,20 @@ class LockService extends ChangeNotifier {
     await sp.remove(_kPinHash);
     await sp.remove(_kPinSalt);
     await sp.remove(_kHint);
+    await sp.remove(_kRecoveryHash);
+    await sp.remove(_kRecoverySalt);
+    await _clearAttempts(sp);
     _enabled = false;
     _pinHash = null;
     _pinSalt = null;
-    _hint = null;
+    _recoveryHash = null;
+    _recoverySalt = null;
     locked = false;
   }
 
   /// 是否改过 PIN（设置页用）
   Future<bool> changePin({required String oldPin, required String newPin}) async {
-    if (!verifyPin(oldPin)) return false;
+    if (!await verifyPin(oldPin)) return false;
     final salt = _randomSalt();
     final hash = _hash(newPin, salt);
     final sp = await SharedPreferences.getInstance();
@@ -135,10 +167,47 @@ class LockService extends ChangeNotifier {
 
   // ------------------------------------------------------------ 验证
 
-  bool verifyPin(String pin) {
-    if (_pinHash == null || _pinSalt == null) return false;
-    final computed = _hash(pin, _pinSalt!);
-    return _constantTimeEquals(computed, _pinHash!);
+  Future<bool> verifyPin(String pin) async {
+    if (retryAfterSeconds > 0) return false;
+    final hash = _pinHash;
+    final salt = _pinSalt;
+    final ok = hash != null && salt != null &&
+        _constantTimeEquals(_hash(pin, salt), hash);
+    await _recordAttempt(ok);
+    return ok;
+  }
+
+  Future<void> _saveRecoveryAnswer(SharedPreferences sp, String answer) async {
+    final salt = _randomSalt();
+    final hash = _hash(answer.trim().toLowerCase(), salt);
+    await sp.setString(_kRecoverySalt, salt);
+    await sp.setString(_kRecoveryHash, hash);
+    await sp.remove(_kHint);
+    _recoverySalt = salt;
+    _recoveryHash = hash;
+  }
+
+  Future<void> _clearAttempts(SharedPreferences sp) async {
+    _failedAttempts = 0;
+    _retryAfter = 0;
+    await sp.remove(_kFailedAttempts);
+    await sp.remove(_kRetryAfter);
+  }
+
+  Future<void> _recordAttempt(bool success) async {
+    final sp = await SharedPreferences.getInstance();
+    if (success) {
+      await _clearAttempts(sp);
+      return;
+    }
+    _failedAttempts++;
+    if (_failedAttempts >= 5) {
+      _failedAttempts = 0;
+      _retryAfter = DateTime.now().add(const Duration(seconds: 30))
+          .millisecondsSinceEpoch;
+    }
+    await sp.setInt(_kFailedAttempts, _failedAttempts);
+    await sp.setInt(_kRetryAfter, _retryAfter);
   }
 
   /// 设备是否支持并已录入生物识别

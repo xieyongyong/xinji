@@ -96,7 +96,8 @@ class YearSummary {
 
   int get totalMonthlyNet => months.fold(0, (s, m) => s + m.monthlyNet);
   int get totalMonthlyGross => months.fold(0, (s, m) => s + m.monthlyGross);
-  int get totalMonthlyDeduction => months.fold(0, (s, m) => s + m.monthlyDeduction);
+  int get totalMonthlyDeduction =>
+      months.fold(0, (s, m) => s + m.monthlyDeduction);
   int get totalExtraNet => months.fold(0, (s, m) => s + m.extraNet);
   int get totalNet => totalMonthlyNet + totalExtraNet;
 
@@ -131,7 +132,8 @@ class YearSummary {
       m.incomeItems.forEach((k, v) => map[k] = (map[k] ?? 0) + v);
       m.deductionItems.forEach((k, v) => map[k] = (map[k] ?? 0) + v);
     }
-    final list = map.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final list = map.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
     return list;
   }
 
@@ -144,7 +146,8 @@ class YearSummary {
         map[label] = (map[label] ?? 0) + r.netCents;
       }
     }
-    final list = map.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final list = map.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
     return list;
   }
 }
@@ -259,7 +262,8 @@ class MonthComparison {
   String get headline {
     if (netDiff == 0) return '两月实发持平';
     final sign = netDiff > 0 ? '多' : '少';
-    final base = '实发${netDiff > 0 ? '+' : '-'}¥${(netDiff.abs() / 100).toStringAsFixed(2)}（$sign拿）';
+    final base =
+        '实发${netDiff > 0 ? '+' : '-'}¥${(netDiff.abs() / 100).toStringAsFixed(2)}（$sign拿）';
     final big = biggestChange;
     if (big == null || big.diff == 0) return base;
     final dir = big.diff > 0 ? '增加' : '减少';
@@ -327,11 +331,16 @@ class StatsBuilder {
     );
   }
 
-  static List<CoefDiff> _diffCoef(Map<String, double> a, Map<String, double> b) {
+  /// Compare two selected payments, including irregular bonuses, without changing their type.
+  static MonthComparison compareRecords(PayRecord a, PayRecord b) => compare(
+        MonthSummary(year: a.periodYear, month: a.periodMonth, monthly: [a]),
+        MonthSummary(year: b.periodYear, month: b.periodMonth, monthly: [b]),
+      );
+
+  static List<CoefDiff> _diffCoef(
+      Map<String, double> a, Map<String, double> b) {
     final keys = <String>{...a.keys, ...b.keys};
-    final list = keys
-        .map((k) => CoefDiff(name: k, a: a[k], b: b[k]))
-        .toList();
+    final list = keys.map((k) => CoefDiff(name: k, a: a[k], b: b[k])).toList();
     // 有变化的排前面，变化大的更靠前
     list.sort((x, y) {
       if (x.changed != y.changed) return x.changed ? -1 : 1;

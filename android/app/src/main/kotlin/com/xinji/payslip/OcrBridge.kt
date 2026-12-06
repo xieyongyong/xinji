@@ -43,6 +43,9 @@ object OcrBridge {
     private var pending: MethodChannel.Result? = null
     private var messenger: Messenger? = null
     private var paths: ArrayList<String> = arrayListOf()
+    private var nextJob = 0
+    private var activeJob = 0
+    private var progress: ((Map<String, Any>) -> Unit)? = null
 
     /** 是否在识别前刷掉浅灰水印（Dart 设置里可关） */
     private var deWatermark: Boolean = true
@@ -60,7 +63,21 @@ object OcrBridge {
     }
 
     private val reply = Messenger(Handler(Looper.getMainLooper()) { msg ->
-        if (msg.what == OcrService.MSG_RESULT) {
+        if (pending == null || msg.arg1 != activeJob) {
+            true // Discard late replies, including an old timed-out batch.
+        } else if (msg.what == OcrService.MSG_PROGRESS) {
+            val data = msg.data
+            progress?.invoke(mapOf(
+                "stage" to (data.getString("stage") ?: "initializing"),
+                "imageIndex" to data.getInt("imageIndex", -1),
+                "imageCount" to data.getInt("imageCount"),
+                "completedImages" to data.getInt("completedImages"),
+                "completedTiles" to data.getInt("completedTiles"),
+                "totalTiles" to data.getInt("totalTiles"),
+                "fraction" to data.getDouble("fraction"),
+            ))
+            true
+        } else if (msg.what == OcrService.MSG_RESULT) {
             finishWithSuccess(msg.data?.getString(OcrService.EXTRA_PAYLOAD))
             true
         } else {
@@ -78,6 +95,7 @@ object OcrBridge {
             messenger = m
             main.removeCallbacks(connectTimeoutTask)
             val msg = Message.obtain(null, OcrService.MSG_RECOGNIZE)
+            msg.arg1 = activeJob
             msg.data = Bundle().apply {
                 putStringArrayList(OcrService.EXTRA_PATHS, paths)
                 putBoolean(OcrService.EXTRA_CLEAN, deWatermark)
@@ -101,7 +119,12 @@ object OcrBridge {
     }
 
     /** Dart 调用入口 */
-    fun handle(call: MethodCall, result: MethodChannel.Result, context: Context) {
+    fun handle(
+        call: MethodCall,
+        result: MethodChannel.Result,
+        context: Context,
+        onProgress: (Map<String, Any>) -> Unit,
+    ) {
         when (call.method) {
             "recognize" -> {
                 val list = call.argument<List<String>>("paths")
@@ -111,7 +134,7 @@ object OcrBridge {
                 }
                 // 缺省为 true：老版本 Dart 传参不带这个字段也不能把去水印关掉
                 val clean = call.argument<Boolean>("deWatermark") ?: true
-                recognize(context, list, clean, result)
+                recognize(context, list, clean, result, onProgress)
             }
 
             else -> result.notImplemented()
@@ -122,13 +145,16 @@ object OcrBridge {
         context: Context,
         list: List<String>,
         clean: Boolean,
-        result: MethodChannel.Result
+        result: MethodChannel.Result,
+        onProgress: (Map<String, Any>) -> Unit,
     ) {
         if (pending != null) {
             result.error("ocr_busy", "上一批还在识别，请稍等一下", null)
             return
         }
         pending = result
+        activeJob = ++nextJob
+        progress = onProgress
         paths = ArrayList(list)
         deWatermark = clean
 
@@ -166,6 +192,7 @@ object OcrBridge {
     private fun takePending(): MethodChannel.Result? {
         val result = pending ?: return null
         pending = null
+        progress = null
         main.removeCallbacks(timeoutTask)
         main.removeCallbacks(connectTimeoutTask)
         messenger = null

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../security/lock_service.dart';
 import 'theme.dart';
+import 'widgets/recovery_answer_field.dart';
 
 /// 解锁页：冷启动、以及切后台超过设定时长回来时显示
 ///
@@ -70,7 +71,7 @@ class _LockPageState extends State<LockPage> {
   }
 
   void _onDigit(String d) {
-    if (_pin.length >= 6) return;
+    if (_pin.length >= 6 || _busy) return;
     setState(() {
       _pin += d;
       _error = null;
@@ -78,7 +79,7 @@ class _LockPageState extends State<LockPage> {
   }
 
   void _onDelete() {
-    if (_pin.isEmpty) return;
+    if (_pin.isEmpty || _busy) return;
     setState(() => _pin = _pin.substring(0, _pin.length - 1));
   }
 
@@ -88,14 +89,16 @@ class _LockPageState extends State<LockPage> {
     setState(() => _busy = true);
     // 哈希有 12000 轮迭代，放一帧之后执行，避免按钮点击反馈卡顿
     await Future<void>.delayed(const Duration(milliseconds: 16));
-    final ok = lock.verifyPin(_pin);
+    final ok = await lock.verifyPin(_pin);
     if (!mounted) return;
     setState(() => _busy = false);
     if (ok) {
       lock.unlock();
     } else {
       setState(() {
-        _error = 'PIN 不对，再试一次';
+        _error = lock.retryAfterSeconds > 0
+            ? '尝试次数过多，请 ${lock.retryAfterSeconds} 秒后再试'
+            : 'PIN 不对，再试一次';
         _pin = '';
       });
     }
@@ -175,7 +178,7 @@ class _LockPageState extends State<LockPage> {
   }
 }
 
-/// 忘记 PIN：答对提示语即可重设
+/// 忘记 PIN：输入不对外显示的恢复答案后重设。
 class ForgotPinPage extends StatefulWidget {
   const ForgotPinPage({
     super.key,
@@ -199,6 +202,7 @@ class _ForgotPinPageState extends State<ForgotPinPage> {
   final _hintCtrl = TextEditingController();
   String? _error;
   bool _answerOk = false;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -241,7 +245,8 @@ class _ForgotPinPageState extends State<ForgotPinPage> {
                 Expanded(
                   child: Text(
                     '薪迹不联网、没有服务器，PIN 无法通过账号找回。'
-                    '只能靠你设置时填的提示语重设。',
+                    '请输入设置应用锁时保存的恢复答案。'
+                    '旧版本用户请填写原先设置的提示语；答案不会再显示在页面上。',
                     style: TextStyle(fontSize: 12.5, height: 1.5, color: kWarnText),
                   ),
                 ),
@@ -250,35 +255,33 @@ class _ForgotPinPageState extends State<ForgotPinPage> {
           ),
           const SizedBox(height: 20),
           if (!_answerOk) ...[
-            Text('你的提示语', style: TextStyle(fontSize: 13, color: kTextSecondary)),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: cardDecoration(),
-              child: Text(
-                (lock.hint ?? '').isEmpty ? '（未设置提示语）' : lock.hint!,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-              ),
-            ),
-            const SizedBox(height: 20),
-            TextField(
+            RecoveryAnswerField(
+              key: const ValueKey('verify-recovery-answer'),
               controller: _answerCtrl,
-              decoration: InputDecoration(
-                labelText: '填入答案',
-                errorText: _error,
-                border: const OutlineInputBorder(),
-              ),
+              label: '恢复答案（旧版为提示语）',
+              errorText: _error,
+              enabled: !_busy,
+              onChanged: () { if (_error != null) setState(() => _error = null); },
             ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: () {
-                if (lock.checkHint(_answerCtrl.text)) {
+              onPressed: _busy ? null : () async {
+                setState(() => _busy = true);
+                final ok = await lock.verifyRecoveryAnswer(_answerCtrl.text);
+                if (!mounted) return;
+                if (ok) {
                   setState(() {
+                    _busy = false;
                     _answerOk = true;
                     _error = null;
                   });
                 } else {
-                  setState(() => _error = '答案不对');
+                  setState(() {
+                    _busy = false;
+                    _error = lock.retryAfterSeconds > 0
+                        ? '尝试次数过多，请 ${lock.retryAfterSeconds} 秒后再试'
+                        : '答案不对';
+                  });
                 }
               },
               child: const Text('验证'),
@@ -287,7 +290,9 @@ class _ForgotPinPageState extends State<ForgotPinPage> {
             Text('设置新 PIN', style: TextStyle(fontSize: 13, color: kTextSecondary)),
             const SizedBox(height: 6),
             TextField(
+              key: const ValueKey('recovered-new-pin'),
               controller: _pinCtrl,
+              enabled: !_busy,
               keyboardType: TextInputType.number,
               maxLength: 6,
               obscureText: true,
@@ -298,18 +303,18 @@ class _ForgotPinPageState extends State<ForgotPinPage> {
               ),
             ),
             const SizedBox(height: 14),
-            TextField(
+            RecoveryAnswerField(
+              key: const ValueKey('new-recovery-answer'),
               controller: _hintCtrl,
-              decoration: InputDecoration(
-                labelText: '新的提示语',
-                helperText: '要填一个只有你自己懂的答案',
-                errorText: _error,
-                border: const OutlineInputBorder(),
-              ),
+              label: '新的恢复答案',
+              helperText: '请牢记，不会显示在找回页面上',
+              errorText: _error,
+              enabled: !_busy,
+              onChanged: () { if (_error != null) setState(() => _error = null); },
             ),
             const SizedBox(height: 18),
             FilledButton(
-              onPressed: () async {
+              onPressed: _busy ? null : () async {
                 final pin = _pinCtrl.text.trim();
                 final hint = _hintCtrl.text.trim();
                 if (!RegExp(r'^\d{4,6}$').hasMatch(pin)) {
@@ -317,11 +322,28 @@ class _ForgotPinPageState extends State<ForgotPinPage> {
                   return;
                 }
                 if (hint.isEmpty) {
-                  setState(() => _error = '提示语不能为空');
+                  setState(() => _error = '恢复答案不能为空');
                   return;
                 }
-                await lock.resetPinAfterHint(newPin: pin, newHint: hint);
+                if (hint == pin) {
+                  setState(() => _error = '恢复答案不能和 PIN 一样');
+                  return;
+                }
+                setState(() => _busy = true);
+                final reset = await lock.resetPinWithRecovery(
+                  answer: _answerCtrl.text,
+                  newPin: pin,
+                  newAnswer: hint,
+                );
                 if (!context.mounted) return;
+                if (!reset) {
+                  setState(() {
+                    _busy = false;
+                    _answerOk = false;
+                    _error = '验证已失效，请重新输入恢复答案';
+                  });
+                  return;
+                }
                 final done = widget.onDone;
                 if (done != null) {
                   done();
@@ -415,11 +437,11 @@ class _SetupLockPageState extends State<SetupLockPage> {
   Future<void> _finish() async {
     final hint = _hintCtrl.text.trim();
     if (hint.isEmpty) {
-      setState(() => _error = '提示语不能为空，这是你唯一能找回 PIN 的办法');
+      setState(() => _error = '恢复答案不能为空，请妥善牢记');
       return;
     }
     if (hint == _pin) {
-      setState(() => _error = '提示语不能和 PIN 一样');
+      setState(() => _error = '恢复答案不能和 PIN 一样');
       return;
     }
     await context.read<LockService>().setupPin(
@@ -454,7 +476,7 @@ class _SetupLockPageState extends State<SetupLockPage> {
                     ? '第 1 步 / 3：设置一个 PIN'
                     : _step == 1
                         ? '第 2 步 / 3：再输一次确认'
-                        : '第 3 步 / 3：设置找回提示语',
+                        : '第 3 步 / 3：设置恢复答案',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
               ),
             ),
@@ -463,7 +485,7 @@ class _SetupLockPageState extends State<SetupLockPage> {
               padding: const EdgeInsets.symmetric(horizontal: 24),
               child: Text(
                 _step == 2
-                    ? '薪迹没有服务器，忘记 PIN 时只能靠这句提示找回'
+                    ? '请牢记恢复答案；找回 PIN 时需要输入，页面不会显示答案'
                     : '工资数据比较敏感，解锁后才能查看',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12.5, color: kTextSecondary, height: 1.5),
@@ -496,15 +518,13 @@ class _SetupLockPageState extends State<SetupLockPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Column(
                   children: [
-                    TextField(
+                    RecoveryAnswerField(
+                      key: const ValueKey('setup-recovery-answer'),
                       controller: _hintCtrl,
-                      decoration: InputDecoration(
-                        labelText: '提示语',
-                        hintText: '例如：老家门牌号',
-                        helperText: '答案只有你自己知道，别写得太明显',
-                        errorText: _error,
-                        border: const OutlineInputBorder(),
-                      ),
+                      label: '恢复答案',
+                      helperText: '请牢记且不要与 PIN 相同，找回时不会显示答案',
+                      errorText: _error,
+                      onChanged: () { if (_error != null) setState(() => _error = null); },
                     ),
                     if (_bioSupported) ...[
                       const SizedBox(height: 12),

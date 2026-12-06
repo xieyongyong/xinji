@@ -11,6 +11,8 @@ import 'compare_page.dart';
 import 'review_page.dart';
 import 'theme.dart';
 import 'widgets/image_viewer.dart';
+import 'widgets/source_locator.dart';
+import 'history_page.dart';
 
 /// 单条记录详情
 class DetailPage extends StatelessWidget {
@@ -37,17 +39,19 @@ class DetailPage extends StatelessWidget {
     // 这里再按模板排一次，是为了让升级前录入的老记录、以及后来调整过模板的记录
     // 也和最近几个月的顺序对齐 —— 用户看到的永远是同一套顺序。
     // 按记录自己的类型取模板：奖金记录用奖金模板的顺序，不被月度模板重排
-    final tpl = state.activeTemplateFor(record.employerId, appliesTo: record.recordType);
-    final incomes =
-        orderItemsByTemplate(record.items.where((e) => e.isIncome).toList(), tpl);
-    final deductions =
-        orderItemsByTemplate(record.items.where((e) => e.isDeduction).toList(), tpl);
+    final tpl = state.activeTemplateFor(record.employerId,
+        appliesTo: record.recordType);
+    final incomes = orderItemsByTemplate(
+        record.items.where((e) => e.isIncome).toList(), tpl);
+    final deductions = orderItemsByTemplate(
+        record.items.where((e) => e.isDeduction).toList(), tpl);
     final infos = orderInfosByTemplate(record.infos, tpl);
     final incomeSum = incomes
         .where((e) => e.countsInTotal)
         .fold(0, (s, e) => s + e.amountCents);
-    final deductionSum =
-        deductions.where((e) => e.countsInTotal).fold(0, (s, e) => s + e.amountCents);
+    final deductionSum = deductions
+        .where((e) => e.countsInTotal)
+        .fold(0, (s, e) => s + e.amountCents);
     final note = record.extra?['note'];
     return Scaffold(
       appBar: AppBar(
@@ -55,12 +59,25 @@ class DetailPage extends StatelessWidget {
         bottom: state.employerById(record.employerId) == null
             ? null
             : PreferredSize(
-                preferredSize: const Size.fromHeight(20),
+                preferredSize: const Size.fromHeight(32),
                 child: Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    state.employerById(record.employerId)!.name,
-                    style: TextStyle(fontSize: 11.5, color: kTextSecondary),
+                  padding: const EdgeInsets.only(bottom: 8, left: 16),
+                  child: Row(
+                    children: [
+                      Icon(Icons.business_outlined, size: 15, color: kSeed),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          state.employerById(record.employerId)!.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: kSeed),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -70,7 +87,8 @@ class DetailPage extends StatelessWidget {
             icon: const Icon(Icons.edit_outlined),
             onPressed: () async {
               await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => ReviewPage.edit(record: record)),
+                MaterialPageRoute(
+                    builder: (_) => ReviewPage.edit(record: record)),
               );
             },
           ),
@@ -94,7 +112,8 @@ class DetailPage extends StatelessWidget {
                     ),
                     actions: [
                       TextButton(
-                          onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('取消')),
                       TextButton(
                         onPressed: () => Navigator.pop(ctx, true),
                         style: TextButton.styleFrom(foregroundColor: kUp),
@@ -120,24 +139,39 @@ class DetailPage extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
         children: [
           _headerCard(record),
+          if (record.extra?['field_sources'] is Map)
+            Wrap(spacing: 8, children: [
+              for (final entry
+                  in (record.extra!['field_sources'] as Map).entries)
+                if (entry.value is Map)
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(entry.key.toString().replaceFirst('info:', '')),
+                    LocateButton(
+                        onPressed: () => locateSource(context, record.images,
+                            Map<String, dynamic>.from(entry.value as Map))),
+                  ]),
+            ]),
           const SizedBox(height: 14),
           if (incomes.isNotEmpty)
             _itemsCard(
+              context: context,
+              record: record,
               title: '收入明细',
               color: kIncome,
               items: incomes,
               sum: incomeSum,
-              sumLabel: '应发合计',
+              sumLabel: '收入明细合计',
             ),
           if (incomes.isNotEmpty) const SizedBox(height: 14),
           if (deductions.isNotEmpty)
             _itemsCard(
+              context: context,
+              record: record,
               title: '扣款明细',
               color: kDeduction,
               items: deductions,
               sum: deductionSum,
-              sumLabel: '代扣合计',
-              negative: true,
+              sumLabel: '扣款明细合计',
             ),
           if (deductions.isNotEmpty) const SizedBox(height: 14),
           if (record.infos.isNotEmpty) ...[
@@ -156,7 +190,8 @@ class DetailPage extends StatelessWidget {
                   Text('备注',
                       style: TextStyle(fontSize: 12.5, color: kTextSecondary)),
                   const SizedBox(height: 6),
-                  Text(note, style: const TextStyle(fontSize: 13.5, height: 1.6)),
+                  Text(note,
+                      style: const TextStyle(fontSize: 13.5, height: 1.6)),
                 ],
               ),
             ),
@@ -195,7 +230,8 @@ class DetailPage extends StatelessWidget {
             children: [
               Text(
                 isExtra ? (r.recordLabel ?? '额外收入') : '${r.periodMonth}月工资',
-                style: TextStyle(fontSize: 13, color: Colors.white.withOpacity(0.85)),
+                style: TextStyle(
+                    fontSize: 13, color: Colors.white.withOpacity(0.85)),
               ),
               const Spacer(),
               if (r.images.isNotEmpty)
@@ -206,7 +242,8 @@ class DetailPage extends StatelessWidget {
                     const SizedBox(width: 3),
                     Text('${r.images.length}',
                         style: TextStyle(
-                            fontSize: 11.5, color: Colors.white.withOpacity(0.7))),
+                            fontSize: 11.5,
+                            color: Colors.white.withOpacity(0.7))),
                   ],
                 ),
             ],
@@ -218,7 +255,8 @@ class DetailPage extends StatelessWidget {
           ),
           const SizedBox(height: 2),
           Text('实发',
-              style: TextStyle(fontSize: 11.5, color: Colors.white.withOpacity(0.7))),
+              style: TextStyle(
+                  fontSize: 11.5, color: Colors.white.withOpacity(0.7))),
           const SizedBox(height: 14),
           Row(
             children: [
@@ -232,7 +270,8 @@ class DetailPage extends StatelessWidget {
             const SizedBox(height: 14),
             Text(
               _timeLine(r),
-              style: TextStyle(fontSize: 10.5, color: Colors.white.withOpacity(0.6)),
+              style: TextStyle(
+                  fontSize: 10.5, color: Colors.white.withOpacity(0.6)),
             ),
           ],
         ],
@@ -258,7 +297,8 @@ class DetailPage extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label,
-              style: TextStyle(fontSize: 10.5, color: Colors.white.withOpacity(0.65))),
+              style: TextStyle(
+                  fontSize: 10.5, color: Colors.white.withOpacity(0.65))),
           const SizedBox(height: 2),
           Text(value,
               style: TextStyle(
@@ -270,12 +310,13 @@ class DetailPage extends StatelessWidget {
       );
 
   Widget _itemsCard({
+    required BuildContext context,
+    required PayRecord record,
     required String title,
     required Color color,
     required List<PayItem> items,
     required int sum,
     required String sumLabel,
-    bool negative = false,
   }) {
     return Container(
       decoration: cardDecoration(),
@@ -288,33 +329,43 @@ class DetailPage extends StatelessWidget {
                 Container(
                   width: 3,
                   height: 14,
-                  decoration:
-                      BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+                  decoration: BoxDecoration(
+                      color: color, borderRadius: BorderRadius.circular(2)),
                 ),
                 const SizedBox(width: 8),
                 Text(title,
-                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                    style: const TextStyle(
+                        fontSize: 14.5, fontWeight: FontWeight.w600)),
               ],
             ),
           ),
           for (final item in items)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8.5),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 8.5),
               child: Row(
                 children: [
                   Expanded(
                     child: Row(
                       children: [
                         Flexible(
-                          child: Text(item.name,
-                              style: TextStyle(
-                                  fontSize: 13.5, color: kTextBody)),
+                          child: InkWell(
+                              onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                      builder: (_) => ProjectHistoryPage(
+                                          project: item.name,
+                                          category: item.category,
+                                          valueType: item.valueType))),
+                              child: Text(item.name,
+                                  style: TextStyle(
+                                      fontSize: 13.5, color: kTextBody))),
                         ),
                         if (item.isDerived)
                           Container(
                             margin: const EdgeInsets.only(left: 5),
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 4, vertical: 1),
                             decoration: BoxDecoration(
                               color: kSurfaceAlt,
                               borderRadius: BorderRadius.circular(4),
@@ -326,6 +377,11 @@ class DetailPage extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (validSource(record.images,
+                      savedSource(record, record.items.indexOf(item))))
+                    LocateButton(
+                        onPressed: () => locateSource(context, record.images,
+                            savedSource(record, record.items.indexOf(item)))),
                   if (item.isCoefficient)
                     Text(
                       item.coefficient == null
@@ -339,13 +395,14 @@ class DetailPage extends StatelessWidget {
                     )
                   else
                     Text(
-                      displayCents(negative ? -item.amountCents : item.amountCents),
+                      displayCents(item.amountCents),
                       style: TextStyle(
                         fontSize: 13.5,
-                        fontWeight: item.isDerived ? FontWeight.w400 : FontWeight.w500,
+                        fontWeight:
+                            item.isDerived ? FontWeight.w400 : FontWeight.w500,
                         color: item.isDerived
                             ? kTextSecondary
-                            : (negative ? kDeduction : kTextPrimary),
+                            : (item.isDeduction ? kDeductionFg : kIncomeFg),
                       ),
                     ),
                 ],
@@ -360,8 +417,8 @@ class DetailPage extends StatelessWidget {
                     style: TextStyle(fontSize: 12.5, color: kTextSecondary)),
                 const Spacer(),
                 Text(
-                  displayCents(negative ? -sum : sum),
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  displayCents(sum),
+                  style: moneyStyle(size: 19, color: color),
                 ),
               ],
             ),
@@ -391,8 +448,7 @@ class DetailPage extends StatelessWidget {
               const Text('信息项',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
               const Spacer(),
-              Text('不计入合计',
-                  style: TextStyle(fontSize: 11, color: kTextHint)),
+              Text('不计入合计', style: TextStyle(fontSize: 11, color: kTextHint)),
             ],
           ),
           const SizedBox(height: 6),
@@ -405,7 +461,8 @@ class DetailPage extends StatelessWidget {
                   Expanded(
                     flex: 4,
                     child: Text(info.name,
-                        style: TextStyle(fontSize: 12.5, color: kTextSecondary)),
+                        style:
+                            TextStyle(fontSize: 12.5, color: kTextSecondary)),
                   ),
                   Expanded(
                     flex: 5,

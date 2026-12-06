@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../backup/cloud_auto_backup.dart';
 import '../core/app_settings.dart';
 import '../core/app_update.dart';
+import '../core/home_swipe.dart';
 import '../core/money.dart';
 import '../data/employer.dart';
 import '../data/models.dart';
@@ -12,6 +15,7 @@ import '../security/lock_service.dart';
 import '../state/app_state.dart';
 import '../stats/salary_stats.dart';
 import 'detail_page.dart';
+import 'compare_page.dart';
 import 'employer_page.dart';
 import 'import_page.dart';
 import 'lock_page.dart';
@@ -19,8 +23,10 @@ import 'review_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
 import 'widgets/app_tip.dart';
+import 'widgets/home_swipe_reveal.dart';
 import 'stats_page.dart';
 import 'update_dialog.dart';
+import 'widgets/home_action_bar.dart';
 import 'year_picker.dart';
 
 class HomePage extends StatefulWidget {
@@ -31,11 +37,16 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final LockService _lock;
+  Timer? _reminderTimer;
+  Timer? _midnightTimer;
+  bool _checkingReminder = false;
+  String? _reminder;
+  String? _reminderOwner;
   int _year = DateTime.now().year;
 
-  /// 月份列表的滚动控制器：「回到本月」时先回顶，让懒加载的本月卡片 build 出来，
-  /// 再用 key 精确定位。
+  /// 月份列表的滚动控制器，供「回到本月」精确滚动定位。
   final ScrollController _monthScrollController = ScrollController();
 
   /// 本月卡片的 key：卡片高度不固定（有数据/未录入不同高），
@@ -47,7 +58,7 @@ class _HomePageState extends State<HomePage>
   Offset? _swipeLatest;
 
   /// 跟手位移：手指往左移主页左移（负）露统计，往右移主页右移（正）露设置。
-  /// 起点限制在屏幕中间偏右，左边缘让给系统返回。
+  /// 左侧仅保留系统返回手势的避让区。
   double _swipeDx = 0;
 
   /// 松手后要打开的目标页（由本次滑动方向决定），在动画回调里用。
@@ -58,16 +69,17 @@ class _HomePageState extends State<HomePage>
   double _lastScrollOffset = 0;
 
   /// 松手后的回弹动画：跟手位移平滑归位。
-  late final AnimationController _swipeController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 180),
-  );
+  late final AnimationController _swipeController;
 
   /// 当前挂着的回弹 listener，重复触发前先摘掉，避免累积。
   VoidCallback? _swipeAnimListener;
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _lock.removeListener(_onLockChanged);
+    _reminderTimer?.cancel();
+    _midnightTimer?.cancel();
     _monthScrollController.removeListener(_onMonthScroll);
     _monthScrollController.dispose();
     final listener = _swipeAnimListener;
@@ -93,6 +105,13 @@ class _HomePageState extends State<HomePage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lock = context.read<LockService>();
+    _lock.addListener(_onLockChanged);
+    _swipeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    );
     _monthScrollController.addListener(_onMonthScroll);
     // 排成一条链：先问要不要开锁，再查更新。
     // 两个弹窗同时抢屏会叠在一起，而且"要不要加把锁"优先级更高。
@@ -101,6 +120,7 @@ class _HomePageState extends State<HomePage>
       await _maybePromptLock();
       await _maybeCheckUpdate();
       // 排在最后：定时云盘备份是背景活，别跟弹窗抢时间
+      if (mounted) _checkReminder();
       await CloudAutoBackup.runIfDue(settings);
     });
   }
@@ -114,7 +134,8 @@ class _HomePageState extends State<HomePage>
     if (latest == null || !mounted) return;
     final current = await UpdateChecker.currentVersion();
     if (!mounted) return;
-    await showUpdateDialog(context, latest, currentVersion: current, auto: true);
+    await showUpdateDialog(context, latest,
+        currentVersion: current, auto: true);
   }
 
   /// 首次使用时引导开启应用锁（只弹一次，随时可跳过）
@@ -137,15 +158,20 @@ class _HomePageState extends State<HomePage>
           style: TextStyle(height: 1.6, fontSize: 14),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('以后再说')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('去设置')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('以后再说')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('去设置')),
         ],
       ),
     );
 
     if (goSetup == true && mounted) {
       await Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const SetupLockPage(allowSkip: false)),
+        MaterialPageRoute(
+            builder: (_) => const SetupLockPage(allowSkip: false)),
       );
     }
   }
@@ -154,6 +180,7 @@ class _HomePageState extends State<HomePage>
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
     if (!mounted) return;
     await context.read<AppState>().reload();
+    if (mounted) _checkReminder();
   }
 
   /// 底部圆形悬浮按钮：主题色半透明底 + 白色图标。
@@ -179,29 +206,15 @@ class _HomePageState extends State<HomePage>
     final state = context.watch<AppState>();
     // 金额打码的开关放在顶栏：这是随时要用的"遮挡一下"，不该藏在设置里翻三层
     final hideAmounts = context.watch<AppSettings>().hideAmounts;
-    final years = state.years;
-
     final year = _year;
     final summary = StatsBuilder.buildYear(state.scopedRecords, year);
-    // 年份弹窗里每年带一个实发数：光看年份号不知道哪年有数据、哪年多。
-    final netByYear = years.length > 1
-        ? {
-            for (final y in years)
-              y: y == year
-                  ? summary.totalNet
-                  : StatsBuilder.buildYear(state.scopedRecords, y).totalNet,
-          }
-        : const <int, int>{};
     final now = DateTime.now();
     final employer = state.currentEmployer;
     // 已经离职的雇主不该再提醒"这个月还没录入"
-    final stillActive = employer == null || employer.covers(now.year, now.month);
+    final stillActive =
+        employer == null || employer.covers(now.year, now.month);
 
-    // 跟手位移对应的渐显进度（0→1）：静止为 0，只用于底层预览层渐显。
-    final swipeProgress =
-        (_swipeDx.abs() / (MediaQuery.of(context).size.width / 3))
-            .clamp(0.0, 1.0)
-            .toDouble();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkReminder());
     final home = Scaffold(
       appBar: AppBar(
         // 左上角「薪迹」logo 即设置入口（右上角不再单独放设置按钮）。
@@ -239,68 +252,69 @@ class _HomePageState extends State<HomePage>
           const SizedBox(width: 4),
         ],
       ),
-      body: Column(
-        children: [
-          // 下载进度条已改成全局浮层（见 main.dart），切到任何页面都可见。
-          if (state.employers.length > 1) _employerBar(state),
-          _yearBar(years, year, netByYear),
-          _summaryStrip(summary),
-          if (stillActive && year == now.year && summary.months[now.month - 1].isEmpty)
-            _missingBanner(now.month),
-          Expanded(
-            child: ListView.builder(
-              controller: _monthScrollController,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-              itemCount: 12,
-              itemBuilder: (context, index) {
-                final month = 12 - index;
-                // 当年的未来月份不显示
-                if (year == now.year && month > now.month) {
-                  return const SizedBox.shrink();
-                }
-                final m = summary.months[month - 1];
-                final prev = month > 1 ? summary.months[month - 2] : null;
-                final card = _monthCard(m, prev, year);
-                // 只给「今年本月」挂 key，供「回到本月」精确定位；
-                // 其他月份不加 key，避免 GlobalKey 重复。
-                return year == now.year && month == now.month
-                    ? KeyedSubtree(key: _thisMonthKey, child: card)
-                    : card;
-              },
+      body: Stack(children: [
+        Column(
+          children: [
+            // 下载进度条已改成全局浮层（见 main.dart），切到任何页面都可见。
+            if (state.employers.length > 1) _employerBar(state),
+            _yearBar(year),
+            _summaryStrip(summary),
+            Expanded(
+              child: SingleChildScrollView(
+                key: const ValueKey('home-month-list'),
+                controller: _monthScrollController,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+                child: Column(
+                  children: [
+                    for (final month in List.generate(12, (index) => 12 - index))
+                      if (year != now.year || month <= now.month)
+                        _monthListEntry(month, year, summary, state),
+                  ],
+                ),
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
+        if (_reminder != null &&
+            stillActive &&
+            _reminderOwner == '${state.currentEmployerId}' &&
+            !state.scopedRecords.any((r) =>
+                r.isMonthly &&
+                r.periodYear == now.year &&
+                r.periodMonth == now.month))
+          Positioned(
+              left: 16,
+              right: 16,
+              bottom: 96,
+              child: Material(
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(14),
+                  color: kWarnBg,
+                  child: ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.notifications_none),
+                      title: Text(_reminder!),
+                      trailing: IconButton(
+                          tooltip: '关闭提醒',
+                          icon: const Icon(Icons.close),
+                          onPressed: () => setState(() => _reminder = null))))),
+      ]),
       // 底部两个圆形按钮：左下「回到本月」、右下「导入」，主题色半透明。
       // 向下滚看历史时一起缩没，回到顶部时一起弹回来（钱迹式）。
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      floatingActionButton: AnimatedScale(
-        scale: _fabVisible ? 1 : 0,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutBack,
-        child: AnimatedOpacity(
-          opacity: _fabVisible ? 1 : 0,
-          duration: const Duration(milliseconds: 160),
-          child: SizedBox(
-            width: MediaQuery.of(context).size.width - 32,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                _roundFab(
-                  hero: 'fab_this_month',
-                  tooltip: '回到本月（重新定位到当前月份）',
-                  icon: Icons.my_location,
-                  onPressed: _goToThisMonth,
-                ),
-                _roundFab(
-                  hero: 'fab_import',
-                  tooltip: '导入工资条',
-                  icon: Icons.add,
-                  onPressed: () => _open(const ImportPage()),
-                ),
-              ],
-            ),
-          ),
+      floatingActionButton: HomeActionBar(
+        visible: _fabVisible,
+        left: _roundFab(
+          hero: 'fab_this_month',
+          tooltip: '回到本月',
+          icon: Icons.my_location,
+          onPressed: _goToThisMonth,
+        ),
+        right: _roundFab(
+          hero: 'fab_import',
+          tooltip: '导入工资条',
+          icon: Icons.add,
+          onPressed: () => _open(const ImportPage()),
         ),
       ),
     );
@@ -309,7 +323,9 @@ class _HomePageState extends State<HomePage>
       fit: StackFit.expand,
       children: [
         // 底层双向预览：左滑露统计（右）、右滑露设置（左），跟手渐显。
-        Positioned.fill(child: _swipeReveal(swipeProgress)),
+        Positioned.fill(
+          child: HomeSwipeReveal(offset: _swipeDx, color: kSeed),
+        ),
         // 上层主页：跟手平移。去掉高斯模糊，只平移露出底层预览层。
         Transform.translate(
           offset: Offset(_swipeDx, 0),
@@ -322,6 +338,7 @@ class _HomePageState extends State<HomePage>
                 GestureDetector(
                   // 左滑进统计、右滑进设置；起点限制避开系统返回与横滑区。
                   behavior: HitTestBehavior.deferToChild,
+                  dragStartBehavior: DragStartBehavior.down,
                   onHorizontalDragStart: _onSwipeStart,
                   onHorizontalDragUpdate: _onSwipeUpdate,
                   onHorizontalDragEnd: _onSwipeEnd,
@@ -338,14 +355,16 @@ class _HomePageState extends State<HomePage>
   // ------------------------------------------------------------ 横滑进统计 / 设置
 
   /// 这个起点能不能作为横滑手势：
-  /// 起点必须在「中间偏右」区域——左边缘 1/3 让给系统返回（右滑），
-  /// 左右各 24dp 避开系统边缘与悬浮锁，顶部雇主横滑栏也让开。
+  /// 起点只避让两侧系统手势区（至少 24dp），顶部雇主横滑栏也让开。
   bool _swipeStartAllowed(Offset start, Size size) {
-    if (start.dx < size.width / 3 || start.dx > size.width - 24) return false;
-    // 雇主栏在 AppBar 之下，起点 y 落在 AppBar 高度 + 雇主栏 40 内让给它。
-    final topLimit = kToolbarHeight + 40 + 24;
-    if (start.dy < topLimit) return false;
-    return true;
+    final media = MediaQuery.of(context);
+    return homeSwipeStartAllowed(
+      start: start,
+      size: size,
+      systemGestureInsets: media.systemGestureInsets,
+      topInset: media.padding.top,
+      hasEmployerBar: context.read<AppState>().employers.length > 1,
+    );
   }
 
   void _onSwipeStart(DragStartDetails d) {
@@ -394,28 +413,32 @@ class _HomePageState extends State<HomePage>
     // 左滑（负）→ 统计；右滑（正）→ 设置。
     _swipeTargetPage = dx < 0 ? const StatsPage() : const SettingsPage();
     // 顺势滑完到目标侧 1/3 屏，动画尾 push 目标页。
-    _animateSwipeBack(to: dx < 0 ? -limit : limit, onDone: () {
-      if (!mounted) return;
-      final page = _swipeTargetPage ?? const SettingsPage();
-      _swipeTargetPage = null;
-      // 进入要动画、返回不要过渡：push 动画一结束（新页已完全盖住主页）
-      // 就把主页静默归零。不能像原来那样等 pop 返回才复位 ——
-      // 那样从设置/统计返回时会看到主页偏着、底下预览层露出的那一瞬过渡。
-      final route = MaterialPageRoute(builder: (_) => page);
-      Navigator.of(context).push(route).then((_) async {
-        if (!mounted) return;
-        // 兜底：push 动画没走完就快速返回时，复位仍要保证。
-        if (_swipeDx != 0) setState(() => _swipeDx = 0);
-        await context.read<AppState>().reload();
-      });
-      // push 之后 route.animation 才挂上；进入动画一结束（新页完全盖住主页）
-      // 就把主页静默归零，返回时便是正常位，不露预览层、没有过渡。
-      route.animation?.addStatusListener((status) {
-        if (status == AnimationStatus.completed && mounted && _swipeDx != 0) {
-          setState(() => _swipeDx = 0);
-        }
-      });
-    });
+    _animateSwipeBack(
+        to: dx < 0 ? -limit : limit,
+        onDone: () {
+          if (!mounted) return;
+          final page = _swipeTargetPage ?? const SettingsPage();
+          _swipeTargetPage = null;
+          // 进入要动画、返回不要过渡：push 动画一结束（新页已完全盖住主页）
+          // 就把主页静默归零。不能像原来那样等 pop 返回才复位 ——
+          // 那样从设置/统计返回时会看到主页偏着、底下预览层露出的那一瞬过渡。
+          final route = MaterialPageRoute(builder: (_) => page);
+          Navigator.of(context).push(route).then((_) async {
+            if (!mounted) return;
+            // 兜底：push 动画没走完就快速返回时，复位仍要保证。
+            if (_swipeDx != 0) setState(() => _swipeDx = 0);
+            await context.read<AppState>().reload();
+          });
+          // push 之后 route.animation 才挂上；进入动画一结束（新页完全盖住主页）
+          // 就把主页静默归零，返回时便是正常位，不露预览层、没有过渡。
+          route.animation?.addStatusListener((status) {
+            if (status == AnimationStatus.completed &&
+                mounted &&
+                _swipeDx != 0) {
+              setState(() => _swipeDx = 0);
+            }
+          });
+        });
   }
 
   /// 松手后把跟手位移动画到 [to]。
@@ -436,6 +459,7 @@ class _HomePageState extends State<HomePage>
       if (!mounted) return;
       setState(() => _swipeDx = anim.value);
     }
+
     _swipeAnimListener = listener;
     _swipeController
       ..reset()
@@ -445,38 +469,6 @@ class _HomePageState extends State<HomePage>
       if (identical(_swipeAnimListener, listener)) _swipeAnimListener = null;
       onDone?.call();
     });
-  }
-
-  /// 横滑时主页让出的底层预览：左滑露统计（右侧）、右滑露设置（左侧）。
-  /// 静态预览层，纯图标+文字，不加下划线。
-  Widget _swipeReveal(double progress) {
-    final toStats = _swipeDx < 0;
-    final icon = toStats ? Icons.bar_chart_outlined : Icons.settings_outlined;
-    final label = toStats ? '统计' : '设置';
-    return Container(
-      color: kSeed,
-      alignment: toStats ? Alignment.centerRight : Alignment.centerLeft,
-      padding: EdgeInsets.symmetric(horizontal: 40),
-      child: Opacity(
-        opacity: progress,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment:
-              toStats ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 44, color: Colors.white),
-            const SizedBox(height: 10),
-            Text(label,
-                style: const TextStyle(
-                    fontSize: 18,
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                    // 静态预览文字：任何来源的下划线都不要（含主题继承）。
-                    decoration: TextDecoration.none)),
-          ],
-        ),
-      ),
-    );
   }
 
   // ------------------------------------------------------------ 顶部区域
@@ -527,60 +519,81 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Widget _yearBar(List<int> years, int year, Map<int, int> netByYear) {
+  Widget _yearBar(int year) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: Row(
-        children: [
-          IconButton(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+      child: Row(children: [
+        IconButton(
+            tooltip: '上一年',
             icon: const Icon(Icons.chevron_left),
-            onPressed: () => setState(() => _year = year - 1),
-          ),
-          // 年份本身可点：弹窗里一年一格、带该年实发，比原来那个
-          // 「右侧图标 → 弹出下拉菜单」的入口直观，也和多选月份的操作一致。
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: years.length > 1 ? () => _pickYear(years, year, netByYear) : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('$year 年',
-                      style: const TextStyle(
-                          fontSize: 17, fontWeight: FontWeight.w600)),
-                  if (years.length > 1) ...[
-                    const SizedBox(width: 2),
-                    Icon(Icons.expand_more, size: 18, color: kTextHint),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          IconButton(
+            onPressed: () => _changeHomeYear(year - 1)),
+        Expanded(
+            child: TextButton.icon(
+          onPressed: _pickHomeYear,
+          icon: Icon(Icons.calendar_month_outlined, size: 19, color: kSeed),
+          label: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(
+                    '$year 年',
+                    style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: kTextPrimary)),
+                const SizedBox(width: 4),
+                Icon(Icons.expand_more, size: 18, color: kTextHint),
+              ])),
+        )),
+        IconButton(
+            tooltip: '下一年',
             icon: const Icon(Icons.chevron_right),
             onPressed: year < DateTime.now().year
-                ? () => setState(() => _year = year + 1)
-                : null,
-          ),
-          // 回到本月已移到左下悬浮按钮，和右下导入按钮对称。
-        ],
-      ),
+                ? () => _changeHomeYear(year + 1)
+                : null),
+      ]),
     );
   }
 
-  /// 回到实时当前月份：年份切回今年，月份列表滚到本月卡片。
-  ///
-  /// 卡片高度不固定（有数据的一月可能十几笔、没录入的只有一行），
-  /// 所以不能按 index×固定高度 jumpTo —— 用挂在本月卡片上的 GlobalKey
-  /// 让 Scrollable 自己算真实偏移。等一帧让新年份的列表 layout 完再滚。
+  void _changeHomeYear(int year) {
+    setState(() {
+      _year = year;
+      _fabVisible = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _monthScrollController.hasClients)
+        _monthScrollController.jumpTo(0);
+    });
+  }
+
+  Future<void> _pickHomeYear() async {
+    final records = context.read<AppState>().scopedRecords;
+    final years = <int>{DateTime.now().year, ...records.map((r) => r.periodYear)}
+        .toList();
+    final netByYear = <int, int>{};
+    for (final record in records) {
+      netByYear.update(record.periodYear, (net) => net + record.netCents,
+          ifAbsent: () => record.netCents);
+    }
+    final pick = await showYearPicker(
+      context,
+      years: years,
+      initial: _year,
+      netByYear: netByYear,
+      title: '选择年份',
+    );
+    final year = pick?.year;
+    if (year != null && mounted) _changeHomeYear(year);
+  }
+
+  /// 回到实时当前月份：保留全年列表，并滚动到本月卡片。
+  /// 月卡高度会随记录数变化，使用 GlobalKey 让 Scrollable 计算准确位置。
   void _goToThisMonth() {
     final now = DateTime.now();
-    setState(() => _year = now.year);
-    // 列表是懒加载的：若之前停在底部，本月卡片的 context 还没 build，
-    // 直接 ensureVisible 会拿不到目标。先回顶让顶部 item（含本月）建出来，
-    // 下一帧再用 key 精确对齐到本月卡片。
-    if (_monthScrollController.hasClients) _monthScrollController.jumpTo(0);
+    setState(() {
+      _year = now.year;
+      _fabVisible = true;
+    });
+    // 一年只有 12 张月卡，列表在此处一次构建，下一帧即可按 key 精确定位。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final ctx = _thisMonthKey.currentContext;
@@ -593,20 +606,6 @@ class _HomePageState extends State<HomePage>
         );
       }
     });
-  }
-
-  Future<void> _pickYear(
-    List<int> years,
-    int year,
-    Map<int, int> netByYear,
-  ) async {
-    final pick = await showYearPicker(
-      context,
-      years: years,
-      initial: year,
-      netByYear: netByYear,
-    );
-    if (pick?.year != null && mounted) setState(() => _year = pick!.year!);
   }
 
   Widget _summaryStrip(YearSummary s) {
@@ -624,8 +623,9 @@ class _HomePageState extends State<HomePage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '本年实发合计',
-                  style: TextStyle(fontSize: 12, color: Colors.white.withOpacity(0.8)),
+                  '$_year 年实发合计',
+                  style: TextStyle(
+                      fontSize: 12, color: Colors.white.withOpacity(0.8)),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -653,31 +653,72 @@ class _HomePageState extends State<HomePage>
         style: TextStyle(fontSize: 11.5, color: Colors.white.withOpacity(0.85)),
       );
 
-  Widget _missingBanner(int month) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(
-        color: kWarnBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0x33E9B949)),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.error_outline, size: 17, color: kWarnIcon),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '$month 月还没录入。工资条一般一周就失效，记得及时截图导入。',
-              style: TextStyle(fontSize: 12.5, color: kWarnText, height: 1.45),
-            ),
-          ),
-        ],
-      ),
-    );
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkReminder();
+  }
+
+  void _onLockChanged() {
+    if (!_lock.locked && !_lock.masked) _checkReminder();
+  }
+
+  Future<void> _checkReminder() async {
+    if (!mounted || _checkingReminder || _lock.locked || _lock.masked) return;
+    _checkingReminder = true;
+    try {
+      final state = context.read<AppState>();
+      final now = DateTime.now();
+      _midnightTimer?.cancel();
+      _midnightTimer = Timer(
+          DateTime(now.year, now.month, now.day + 1).difference(now),
+          _checkReminder);
+      final employer = state.currentEmployer;
+      if (employer == null ||
+          !employer.covers(now.year, now.month) ||
+          state.scopedRecords.any((r) =>
+              r.isMonthly &&
+              r.periodYear == now.year &&
+              r.periodMonth == now.month)) {
+        if (_reminder != null) setState(() => _reminder = null);
+        return;
+      }
+      final key = 'salary_reminder_${employer.id}';
+      final day = '${now.year}-${now.month}-${now.day}';
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted ||
+          prefs.getString(key) == day ||
+          employer.id != state.currentEmployerId) return;
+      if (ModalRoute.of(context)?.isCurrent != true ||
+          _lock.locked ||
+          _lock.masked) return;
+      await prefs.setString(key, day);
+      if (!mounted) return;
+      setState(() {
+        _reminder = '本月工资尚未录入，记得保存工资条';
+        _reminderOwner = '${employer.id}';
+      });
+      _reminderTimer?.cancel();
+      _reminderTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _reminder = null);
+      });
+    } finally {
+      _checkingReminder = false;
+    }
   }
 
   // ------------------------------------------------------------ 月份卡片
+
+  Widget _monthListEntry(
+      int month, int year, YearSummary summary, AppState state) {
+    final m = summary.months[month - 1];
+    final prev = month > 1
+        ? summary.months[month - 2]
+        : StatsBuilder.buildYear(state.scopedRecords, year - 1).months[11];
+    final card = _monthCard(m, prev, year);
+    return year == DateTime.now().year && month == DateTime.now().month
+        ? KeyedSubtree(key: _thisMonthKey, child: card)
+        : card;
+  }
 
   Widget _monthCard(MonthSummary m, MonthSummary? prev, int year) {
     if (m.isEmpty) {
@@ -697,7 +738,10 @@ class _HomePageState extends State<HomePage>
                 SizedBox(
                   width: 44,
                   child: Text('${m.month}月',
-                      style: TextStyle(fontSize: 15, color: kTextHint)),
+                      style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: kTextHint)),
                 ),
                 Text('未录入', style: TextStyle(fontSize: 13, color: kTextHint)),
                 const Spacer(),
@@ -721,34 +765,61 @@ class _HomePageState extends State<HomePage>
         decoration: cardDecoration(),
         child: Column(
           children: [
-            // 卡片头：月份 + 该月合计 + 环比
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 13, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Text('${m.month}月',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                  if (m.hasMultiple) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: kInfoBg,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text('${m.monthly.length}笔',
-                          style: TextStyle(fontSize: 10.5, color: kSeed)),
+                  SizedBox(
+                    width: 70,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${m.month}月',
+                            style: const TextStyle(
+                                fontSize: 19, fontWeight: FontWeight.w700)),
+                        if (m.hasMultiple)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text('${m.monthly.length} 笔工资',
+                                style: TextStyle(
+                                    fontSize: 10.5, color: kTextSecondary)),
+                          ),
+                      ],
                     ),
-                  ],
+                  ),
                   const Spacer(),
-                  if (delta != null) ...[
-                    _deltaChip(delta),
-                    const SizedBox(width: 8),
-                  ],
-                  Text(
-                    displayCents(m.totalNet),
-                    style: moneyStyle(size: 17),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(displayCents(m.totalNet),
+                          style: moneyStyle(size: 17)),
+                      if (m.monthly.isNotEmpty)
+                        InkWell(
+                          onTap: delta == null
+                              ? null
+                              : () => _open(ComparePage(
+                                  year: year, focusMonth: m.month)),
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              delta == null
+                                  ? '上月未录入'
+                                  : delta == 0
+                                      ? '较上月持平'
+                                      : '较上月${delta > 0 ? '增加' : '减少'} ${displayCents(delta.abs())}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: delta == null || delta == 0
+                                    ? kTextSecondary
+                                    : context
+                                        .read<AppSettings>()
+                                        .diffColor(delta),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ],
               ),
@@ -760,23 +831,6 @@ class _HomePageState extends State<HomePage>
           ],
         ),
       ),
-    );
-  }
-
-  Widget _deltaChip(int delta) {
-    final up = delta > 0;
-    final color = delta == 0
-        ? kTextHint
-        : context.watch<AppSettings>().diffColor(delta);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(up ? Icons.arrow_upward : Icons.arrow_downward, size: 12, color: color),
-        Text(
-          displayCents(delta.abs(), withSymbol: false),
-          style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w500),
-        ),
-      ],
     );
   }
 

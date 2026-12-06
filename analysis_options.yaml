@@ -1,6 +1,5 @@
 # 静态检查规则
-# 说明：CI 里跑 flutter analyze 时只作为提示，不会中断打包
-#      （workflow 里配了 --no-fatal-infos --no-fatal-warnings）
+# CI 中 analyzer 错误会中断打包；普通 info / warning 仍显示但不阻断。
 include: package:flutter_lints/flutter.yaml
 
 analyzer:

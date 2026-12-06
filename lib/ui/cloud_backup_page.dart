@@ -1,13 +1,15 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../backup/backup_service.dart';
 import '../backup/cloud_auto_backup.dart';
 import '../backup/cloud_backup.dart';
 import '../core/app_settings.dart';
 import '../data/db.dart';
-import '../state/app_state.dart';
 import 'theme.dart';
+import 'cloud_history_page.dart';
 import 'widgets/app_tip.dart';
 
 /// 云盘备份页（WebDAV）。默认关闭：只有用户主动填了服务器才会上传任何数据。
@@ -111,6 +113,14 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       _toast('请先填完整的 WebDAV 配置');
       return null;
     }
+    final uri = Uri.tryParse(cfg.url.trim());
+    if (uri == null ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) {
+      _toast('请输入完整的 WebDAV 地址，以 https:// 或 http:// 开头');
+      return null;
+    }
     return WebDavClient(cfg);
   }
 
@@ -119,8 +129,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     if (client == null) return;
     setState(() => _busy = true);
     try {
-      await client.exists(kCloudBackupName);
-      _toast('连接成功');
+      await client.testConnection();
+      _toast('连接成功，已验证上传、下载和删除权限');
     } on WebDavException catch (e) {
       _toast(e.message);
     } finally {
@@ -132,11 +142,12 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     final client = await _client();
     if (client == null || !mounted) return;
     try {
-      final has = await client.exists(kCloudBackupName);
+      final backups = await client.listBackups();
       if (!mounted) return;
-      setState(() => _status = has ? '云端已有一份备份' : '云端暂无备份');
-    } catch (_) {
-      if (mounted) setState(() => _status = '连不上云盘');
+      setState(() => _status = '云端有 ${backups.length} 份完整备份');
+    } catch (e) {
+      if (mounted)
+        setState(() => _status = e is WebDavException ? e.message : '连不上云盘');
     }
   }
 
@@ -155,14 +166,36 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     try {
       final db = await AppDb.instance;
       final service = BackupService(db);
-      final bytes = await service.buildBytes(encrypted: true, password: pass);
-      await client.upload(kCloudBackupName, bytes);
+      final path = await service.buildFile(
+          encrypted: true,
+          password: pass,
+          onStage: (s) {
+            if (mounted) setState(() => _status = s);
+          });
+      final file = File(path);
+      final size = await file.length();
+      try {
+        await client.uploadVersion(file,
+            automatic: false,
+            records: (await db.query('pay_record', columns: ['id'])).length,
+            images: (await db.query('pay_image', columns: ['id'])).length,
+            onProgress: (n, total) {
+          if (mounted)
+            setState(
+                () => _status = '上传 ${(n / total * 100).floor()}% · 正在等待服务器确认');
+        });
+      } finally {
+        if (await file.exists()) await file.delete();
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(
+          kCloudBackupLastUploadedAt, DateTime.now().millisecondsSinceEpoch);
       // 密码是对的才会走到这里，顺手记住，下次不用再输
       await CloudBackupSecrets.saveCryptPassword(pass);
       if (!mounted) return;
       setState(() {
         _remoteTime = DateTime.now();
-        _status = '已上传 ${(bytes.length / 1024 / 1024).toStringAsFixed(1)} MB';
+        _status = '已上传 ${(size / 1024 / 1024).toStringAsFixed(1)} MB';
       });
       _toast('云盘备份完成');
     } on BackupException catch (e) {
@@ -181,64 +214,14 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
 
   Future<void> _download() async {
     final client = await _client();
-    if (client == null) return;
-    final pass = _cryptCtrl.text;
-    if (pass.length < 4) {
-      _toast('请输入备份密码');
-      return;
-    }
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('从云盘恢复？'),
-        content: const Text(
-          '会清空当前全部数据，用云端那份备份替换。此操作不可撤销，'
-          '建议先在本地导出一份当前数据。',
-          style: TextStyle(height: 1.6, fontSize: 14),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('确认恢复')),
-        ],
-      ),
-    );
-    if (go != true) return;
-
-    setState(() {
-      _busy = true;
-      _status = '正在下载并恢复…';
-    });
-    try {
-      final bytes = await client.download(kCloudBackupName);
-      final db = await AppDb.instance;
-      final service = BackupService(db);
-      await service.restoreBytes(bytes, password: pass);
-      // 恢复成功说明密码没问题，记住它
-      await CloudBackupSecrets.saveCryptPassword(pass);
-      if (!mounted) return;
-      // 偏好写回了 sp，重新加载让主题/开关/当前雇主立即生效
-      await context.read<AppSettings>().load();
-      await context.read<AppState>().reload(rereadCurrentEmployer: true);
-      if (!mounted) return;
-      setState(() => _status = '恢复完成');
-      _toast('云盘备份已恢复');
-    } on BackupException catch (e) {
-      if (mounted) setState(() => _status = e.message);
-      _toast(e.message);
-    } on WebDavException catch (e) {
-      if (mounted) setState(() => _status = e.message);
-      _toast(e.message);
-    } catch (e) {
-      if (mounted) setState(() => _status = '恢复失败：$e');
-      _toast('恢复失败：$e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    if (client == null || !mounted) return;
+    await Navigator.push(context,
+        MaterialPageRoute(builder: (_) => CloudHistoryPage(client: client)));
+    if (mounted) _checkRemote();
   }
 
-  void _toast(String msg) {
-    if (!mounted) return;
-    showTip(context, msg);
+  void _toast(String text) {
+    if (mounted) showTip(context, text);
   }
 
   @override
@@ -278,19 +261,26 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                 '不是登录密码，是应用专用密码',
                 obscure: true,
                 visible: _showPass,
-                onToggleVisibility: () => setState(() => _showPass = !_showPass),
+                onToggleVisibility: () =>
+                    setState(() => _showPass = !_showPass),
               ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 10,
                 runSpacing: 4,
                 children: [
-                  TextButton(onPressed: _busy ? null : _test, child: const Text('测试连接')),
-                  TextButton(onPressed: _busy ? null : _save, child: const Text('保存配置')),
+                  TextButton(
+                      onPressed: _busy ? null : _test,
+                      child: const Text('测试连接')),
+                  TextButton(
+                      onPressed: _busy ? null : _save,
+                      child: const Text('保存配置')),
                   TextButton(
                       onPressed: _busy ? null : _forgetPasswords,
                       child: const Text('忘记密码')),
-                  TextButton(onPressed: _busy ? null : _clear, child: const Text('清除配置')),
+                  TextButton(
+                      onPressed: _busy ? null : _clear,
+                      child: const Text('清除配置')),
                 ],
               ),
               const Divider(height: 24),
@@ -301,7 +291,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                 '至少 4 位，上传/恢复都要用',
                 obscure: true,
                 visible: _showCrypt,
-                onToggleVisibility: () => setState(() => _showCrypt = !_showCrypt),
+                onToggleVisibility: () =>
+                    setState(() => _showCrypt = !_showCrypt),
               ),
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 8),
@@ -323,14 +314,15 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
               OutlinedButton.icon(
                 onPressed: _busy ? null : _download,
                 icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                label: const Text('从云盘恢复'),
+                label: const Text('管理历史备份 / 下载与恢复'),
               ),
               const Divider(height: 28),
               _sectionTitle('定时自动备份'),
               _autoBackupCard(settings),
               if (_status != null) ...[
                 const SizedBox(height: 16),
-                Text(_status!, style: TextStyle(fontSize: 12.5, color: kTextSecondary)),
+                Text(_status!,
+                    style: TextStyle(fontSize: 12.5, color: kTextSecondary)),
               ],
               if (_remoteTime != null) ...[
                 const SizedBox(height: 6),
@@ -400,8 +392,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                 ),
               ],
             ),
-            Text(lastText,
-                style: TextStyle(fontSize: 11.5, color: kTextHint)),
+            Text(lastText, style: TextStyle(fontSize: 11.5, color: kTextHint)),
             if (settings.cloudAutoBackupError.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -449,7 +440,9 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                   child: Container(
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: d == settings.cloudAutoBackupDay ? kSeed : kSurfaceAlt,
+                      color: d == settings.cloudAutoBackupDay
+                          ? kSeed
+                          : kSurfaceAlt,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
@@ -467,7 +460,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
         ],
       ),
     );
@@ -518,7 +512,9 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Text(text,
             style: TextStyle(
-                fontSize: 12.5, color: kTextSecondary, fontWeight: FontWeight.w500)),
+                fontSize: 12.5,
+                color: kTextSecondary,
+                fontWeight: FontWeight.w500)),
       );
 
   Widget _field(TextEditingController ctrl, String label, String hint,
@@ -535,13 +531,16 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         // 首帧是空框（label 居中）、回填后跳成浮动，看起来就是文字错位。
         floatingLabelBehavior: FloatingLabelBehavior.always,
         border: const OutlineInputBorder(),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         suffixIcon: onToggleVisibility == null
             ? null
             : IconButton(
                 tooltip: visible ? '隐藏密码' : '显示密码',
                 icon: Icon(
-                  visible ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                  visible
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
                   size: 19,
                 ),
                 onPressed: onToggleVisibility,

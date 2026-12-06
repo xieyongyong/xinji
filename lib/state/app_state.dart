@@ -14,6 +14,7 @@ import '../data/template_dao.dart';
 import '../ocr/field_parser.dart';
 import '../ocr/merge_engine.dart';
 import '../ocr/ocr_models.dart';
+import '../ocr/ocr_progress.dart';
 import '../ocr/ocr_service.dart';
 
 /// 一次识别流程的完整产出，交给校对页用
@@ -28,7 +29,8 @@ class RecognizeOutcome {
   final int? periodYear;
   final int? periodMonth;
 
-  RecognizeOutcome(this.result, this.images, {this.periodYear, this.periodMonth});
+  RecognizeOutcome(this.result, this.images,
+      {this.periodYear, this.periodMonth});
 }
 
 /// 全局状态。用 ChangeNotifier + provider 就够了：
@@ -107,7 +109,8 @@ class AppState extends ChangeNotifier {
     // 恢复备份后按 sp 里的最新值重选当前雇主（_restoreCurrentEmployer 自带有效性校验）
     if (rereadCurrentEmployer) await _restoreCurrentEmployer();
     // 当前雇主被删了要兜住，否则所有筛选视图都会变成空白
-    if (employers.isNotEmpty && !employers.any((e) => e.id == currentEmployerId)) {
+    if (employers.isNotEmpty &&
+        !employers.any((e) => e.id == currentEmployerId)) {
       currentEmployerId = employers.first.id;
     }
     _recomputeScoped();
@@ -209,7 +212,8 @@ class AppState extends ChangeNotifier {
     if (wasCurrent) await switchEmployer(moveTo);
   }
 
-  Future<int> countRecordsOf(int employerId) => employerDao.countRecords(employerId);
+  Future<int> countRecordsOf(int employerId) =>
+      employerDao.countRecords(employerId);
 
   // ------------------------------------------------------------ 查询
 
@@ -243,6 +247,7 @@ class AppState extends ChangeNotifier {
     List<String> filePaths, {
     List<String>? keepPaths,
     bool deWatermark = true,
+    void Function(OcrProgress)? onProgress,
   }) async {
     final parser = FieldParser(templates);
     final parsed = <ParsedImage>[];
@@ -252,21 +257,36 @@ class AppState extends ChangeNotifier {
     final recognized = await _recognizeAll(
       filePaths,
       deWatermark: deWatermark,
+      onProgress: onProgress,
     );
 
     for (var i = 0; i < filePaths.length; i++) {
+      onProgress?.call(OcrProgress(
+        stage: 'parsing',
+        imageCount: filePaths.length,
+        imageIndex: i,
+        fraction: i / filePaths.length,
+      ));
+      await Future<void>.delayed(Duration.zero);
       final path = filePaths[i];
-      final keep = (keepPaths != null && i < keepPaths.length && keepPaths[i].isNotEmpty)
-          ? keepPaths[i]
-          : path;
+      final keep =
+          (keepPaths != null && i < keepPaths.length && keepPaths[i].isNotEmpty)
+              ? keepPaths[i]
+              : path;
       parsed.add(parser.parseImage(
         index: i,
         filePath: keep,
         lines: recognized[i].lines,
         rawText: recognized[i].fullText,
+        imageWidth: recognized[i].width, imageHeight: recognized[i].height,
       ));
     }
 
+    onProgress?.call(OcrProgress(
+      stage: 'merging',
+      imageCount: filePaths.length,
+    ));
+    await Future<void>.delayed(Duration.zero);
     final engine = MergeEngine(templates);
     final merged = engine.merge(parsed);
 
@@ -306,9 +326,14 @@ class AppState extends ChangeNotifier {
   Future<List<OcrText>> _recognizeAll(
     List<String> paths, {
     bool deWatermark = true,
+    void Function(OcrProgress)? onProgress,
   }) async {
     try {
-      return await ocr.recognizeFiles(paths, deWatermark: deWatermark);
+      return await ocr.recognizeFiles(
+        paths,
+        deWatermark: deWatermark,
+        onProgress: onProgress,
+      );
     } on OcrException {
       rethrow;
     } catch (e) {
@@ -325,8 +350,7 @@ class AppState extends ChangeNotifier {
     List<PayInfo> infos = const [],
   ]) async {
     final items = <PayItem>[
-      for (var i = 0; i < drafts.length; i++)
-        drafts[i].toPayItem(sortOrder: i),
+      for (var i = 0; i < drafts.length; i++) drafts[i].toPayItem(sortOrder: i),
     ];
     final id = await recordDao.insert(record, items, images, infos);
     await reload();
@@ -385,7 +409,8 @@ class AppState extends ChangeNotifier {
   /// [appliesTo] 直接用记录类型（monthly / extra）：月度工资用月度模板，
   /// 年终奖用奖金模板；奖金没有专属模板时**不退回月度模板**，
   /// 只接受「通用」或干脆不预填 —— 否则奖金条会被塞一堆零值绩效项。
-  SalaryTemplate? activeTemplateFor(int? employerId, {String appliesTo = kTplMonthly}) {
+  SalaryTemplate? activeTemplateFor(int? employerId,
+      {String appliesTo = kTplMonthly}) {
     final list = salaryTemplatesOf(employerId);
     if (list.isEmpty) return null;
 
@@ -404,8 +429,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// 某家雇主某类型下的全部模板（列表页按类型分组用）
-  List<SalaryTemplate> salaryTemplatesOfType(int? employerId, String appliesTo) =>
-      salaryTemplatesOf(employerId).where((t) => t.appliesTo == appliesTo).toList();
+  List<SalaryTemplate> salaryTemplatesOfType(
+          int? employerId, String appliesTo) =>
+      salaryTemplatesOf(employerId)
+          .where((t) => t.appliesTo == appliesTo)
+          .toList();
 
   /// 当前雇主生效的模板（兼容旧调用点）
   SalaryTemplate? get activeSalaryTemplate =>

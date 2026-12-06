@@ -398,10 +398,7 @@ class _SalaryTemplateEditPageState extends State<SalaryTemplateEditPage> {
                   width: double.infinity,
                   child: SegmentedButton<String>(
                     showSelectedIcon: false,
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
+                    style: themedSegmentedButtonStyle(context),
                     segments: const [
                       ButtonSegment(
                           value: kTplMonthly,
@@ -602,10 +599,7 @@ class _FieldEditDialogState extends State<_FieldEditDialog> {
           const SizedBox(height: 12),
           SegmentedButton<String>(
             showSelectedIcon: false,
-            style: const ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
+            style: themedSegmentedButtonStyle(context),
             segments: const [
               ButtonSegment(
                   value: kCategoryIncome, label: Text('收入', style: TextStyle(fontSize: 12))),
@@ -622,10 +616,7 @@ class _FieldEditDialogState extends State<_FieldEditDialog> {
             const SizedBox(height: 10),
             SegmentedButton<String>(
               showSelectedIcon: false,
-              style: const ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
+              style: themedSegmentedButtonStyle(context),
               segments: const [
                 ButtonSegment(
                     value: kValueAmount,

@@ -65,18 +65,36 @@ jobs:
           grep -n "minSdk" android/app/build.gradle.kts
           grep -n "FlutterFragmentActivity" android/app/src/main/kotlin/com/xinji/payslip/MainActivity.kt
           grep -n "USE_BIOMETRIC" android/app/src/main/AndroidManifest.xml
-          ls -l android/app/keystore/xinji.jks
 
       - name: 拉取依赖
         run: flutter pub get
 
       - name: 静态检查
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
-        continue-on-error: true
 
       - name: 跑核心算法测试
         run: flutter test
-        continue-on-error: true
+
+      - name: 从 Secrets 还原原有发布签名
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::缺少 Actions Secret: $name。请按签名迁移指南配置原有签名，不要生成新签名。"
+              exit 1
+            fi
+          done
+          umask 077
+          SIGNING_PATH="$RUNNER_TEMP/xinji-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$SIGNING_PATH"
+          test -s "$SIGNING_PATH"
+          echo "XINJI_KEYSTORE_PATH=$SIGNING_PATH" >> "$GITHUB_ENV"
 
       - name: 读取版本号
         id: ver
@@ -89,6 +107,10 @@ jobs:
           echo "本次版本：$V"
 
       - name: 编译 Release APK
+        env:
+          XINJI_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          XINJI_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          XINJI_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           echo "BUILD_TIME=$(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M')" >> $GITHUB_ENV
           # versionName 用 pubspec 里的版本（1.8.0），versionCode 用 run_number：
@@ -101,6 +123,11 @@ jobs:
           (cd dist && sha256sum xinji.apk > xinji.apk.sha256)
           echo "SHA256: $(cat dist/xinji.apk.sha256)"
           ls -lh dist/
+
+      - name: 清理临时签名文件
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/xinji-release.jks"
 
       - name: 检查安装包内容（模型 / 原生库）
         run: |
