@@ -4,6 +4,8 @@
 > 编译在 GitHub 的服务器上跑，你电脑只需要一个浏览器 + git。
 > 编译完 APK 会自动挂到一个固定下载链接上，手机点开就能装。
 
+当前最新版是 **2.7.10**：[查看 Release 和 APK](https://github.com/xieyongyong/xinji/releases/tag/v2.7.10)。
+
 ---
 
 ## 一、为什么云构建更划算
@@ -26,19 +28,22 @@
 
 **1. 发布签名必须通过 Actions Secrets 配置**
 
-公开或私有仓库均不应提交签名私钥和密码。请先按 [发布签名迁移](docs/signing-migration.md)
-配置原有签名的四个 Secrets，再触发打包；本地签名请另行安全备份。
+公开或私有仓库均不应提交签名私钥和密码。当前仓库已按 [发布签名迁移](docs/signing-migration.md)
+配置原有签名的 Actions Secrets；有仓库写权限的账号即可从任何电脑触发云端打包。
+不要在 Actions 日志、聊天或代码仓库中发送或存放私钥、密码。
 
 **2. 以后更新版本，绝对不要先卸载旧版**
 
 新 APK **直接覆盖安装**，数据全在。一旦卸载，App 内部的数据库和原图全没了（本地存储的必然结果）。
 这也是为什么签名文件必须固定：签名一换，Android 就拒绝覆盖安装，逼你卸载 → 数据丢光。
 
-**3. 不要删 `android/` 目录下这几个文件**
+**3. 保留工程配置，保护原签名**
 
-`app/build.gradle.kts`（minSdk 23 + 签名配置）、`app/src/main/AndroidManifest.xml`（权限 + 应用名）、
-`app/src/main/kotlin/.../MainActivity.kt`（指纹解锁必需）、`key.properties`、`keystore/xinji.jks`。
-其余 Android 文件（gradlew、图标、gradle wrapper）由 CI 每次自动补齐，不用管。
+`android/app/build.gradle.kts`、`android/app/src/main/AndroidManifest.xml` 和
+`android/app/src/main/kotlin/.../MainActivity.kt` 是项目配置，应保留在仓库中。
+原签名 `android/app/keystore/xinji.jks` 与 `android/key.properties` 仅保存在可信的本机备份中，
+已从 Git 跟踪中移除，不要提交或删除唯一备份。GitHub Actions 从仓库 Secrets 取回同一签名，
+所以其他电脑只需有仓库写入权限即可触发云端打包，不必复制签名文件。
 
 ---
 
@@ -146,7 +151,7 @@ Actions 里点进失败的那条记录，找到**打红叉的那一步**，把�
 | 文件 | 作用 |
 |---|---|
 | `.github/workflows/build-apk.yml` | 编译流水线：拉代码 → 装 JDK 17 → 装 Flutter 3.29.3 → 补 Android 骨架 → 拉依赖 → 编译 → 上传 → 发 Release |
-| `android/app/build.gradle.kts` | minSdk 23、包名 `com.xinji.payslip`、签名配置、关闭混淆 |
+| `android/app/build.gradle.kts` | minSdk 29、包名 `com.xinji.payslip`、签名配置、关闭混淆 |
 | `android/app/src/main/AndroidManifest.xml` | 应用名「薪迹」、生物识别权限、**故意不声明网络权限** |
 | `android/app/src/main/kotlin/com/xinji/payslip/MainActivity.kt` | 继承 `FlutterFragmentActivity`，指纹解锁不崩的前提 |
 | `android/key.properties` | 仅本地保留的签名密码与别名，不提交 |

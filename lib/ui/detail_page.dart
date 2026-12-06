@@ -248,15 +248,17 @@ class DetailPage extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            displayCents(r.netCents),
-            style: moneyStyle(size: 32, color: Colors.white),
-          ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 6),
           Text('实发',
+              key: const ValueKey('detail-net-label'),
               style: TextStyle(
                   fontSize: 11.5, color: Colors.white.withOpacity(0.7))),
+          const SizedBox(height: 2),
+          Text(
+            displayCents(r.netCents),
+            key: const ValueKey('detail-net-value'),
+            style: moneyStyle(size: 32, color: Colors.white),
+          ),
           const SizedBox(height: 14),
           Row(
             children: [

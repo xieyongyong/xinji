@@ -1698,19 +1698,19 @@ class _ReviewPageState extends State<ReviewPage> {
       padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
       child: SizedBox(
         height: 48,
-        child: Row(
-          children: [
-            if (_conflictingNames.contains(normalizeName(item.name))) ...[
-              Tooltip(
-                message: '同名项目金额不同，请核对来源',
-                child: Icon(Icons.error_outline,
-                    color: Theme.of(context).colorScheme.error, size: 17),
-              ),
-              const SizedBox(width: 4),
-            ],
-            Expanded(
-              child: InkWell(
-                onTap: () => _editItem(index),
+        child: InkWell(
+          onTap: () => _editItem(index),
+          child: Row(
+            children: [
+              if (_conflictingNames.contains(normalizeName(item.name))) ...[
+                Tooltip(
+                  message: '同名项目金额不同，请核对来源',
+                  child: Icon(Icons.error_outline,
+                      color: Theme.of(context).colorScheme.error, size: 17),
+                ),
+                const SizedBox(width: 4),
+              ],
+              Expanded(
                 child: Text(
                   item.name.isEmpty ? '（未命名）' : item.name,
                   maxLines: 1,
@@ -1721,63 +1721,58 @@ class _ReviewPageState extends State<ReviewPage> {
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 6),
-            SizedBox(
-              width: 88,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text(
-                  '${item.isDerived ? '推算 ' : ''}$amount',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight:
-                        item.isDerived ? FontWeight.w400 : FontWeight.w500,
-                    color: itemColor,
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 88,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    '${item.isDerived ? '推算 ' : ''}$amount',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight:
+                          item.isDerived ? FontWeight.w400 : FontWeight.w500,
+                      color: itemColor,
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 4),
-            Container(
-              width: 116,
-              margin: const EdgeInsets.only(left: 4),
-              padding: const EdgeInsets.only(left: 4),
-              decoration: BoxDecoration(
-                border: Border(left: BorderSide(color: kDivider)),
+              const SizedBox(width: 4),
+              Container(
+                width: 80,
+                margin: const EdgeInsets.only(left: 4),
+                padding: const EdgeInsets.only(left: 4),
+                decoration: BoxDecoration(
+                  border: Border(left: BorderSide(color: kDivider)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    _rowAction(
+                      tooltip: '定位',
+                      icon: Icons.my_location_outlined,
+                      color: canLocate ? kTextSecondary : kTextFaint,
+                      onPressed: canLocate
+                          ? () => locateSource(context, _images, {
+                                'image': _images.indexWhere((image) =>
+                                    image.filePath == item.sourcePath),
+                                if (item.sourceBounds != null)
+                                  'box': item.sourceBounds,
+                              })
+                          : null,
+                    ),
+                    _rowAction(
+                      tooltip: '删除',
+                      icon: Icons.delete_outline,
+                      onPressed: () => _deleteItem(index),
+                    ),
+                  ],
+                ),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  _rowAction(
-                    tooltip: '定位',
-                    icon: Icons.my_location_outlined,
-                    color: canLocate ? kTextSecondary : kTextFaint,
-                    onPressed: canLocate
-                        ? () => locateSource(context, _images, {
-                              'image': _images.indexWhere(
-                                  (image) => image.filePath == item.sourcePath),
-                              if (item.sourceBounds != null)
-                                'box': item.sourceBounds,
-                            })
-                        : null,
-                  ),
-                  _rowAction(
-                    tooltip: '编辑',
-                    icon: Icons.edit_outlined,
-                    onPressed: () => _editItem(index),
-                  ),
-                  _rowAction(
-                    tooltip: '删除',
-                    icon: Icons.delete_outline,
-                    onPressed: () => _deleteItem(index),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1909,12 +1904,12 @@ class _ReviewPageState extends State<ReviewPage> {
       padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
       child: SizedBox(
         height: 48,
-        child: Row(
-          children: [
-            Expanded(
-              flex: 2,
-              child: InkWell(
-                onTap: () => _editInfo(index),
+        child: InkWell(
+          onTap: () => _editInfo(index),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 2,
                 child: Text(
                   info.name.isEmpty ? '（未命名）' : info.name,
                   maxLines: 1,
@@ -1922,53 +1917,48 @@ class _ReviewPageState extends State<ReviewPage> {
                   style: TextStyle(fontSize: 13, color: kTextBody),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              flex: 3,
-              child: Text(
-                info.value.isEmpty ? '—' : info.value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: info.value.isEmpty ? kTextFaint : kTextPrimary,
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  info.value.isEmpty ? '—' : info.value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: info.value.isEmpty ? kTextFaint : kTextPrimary,
+                  ),
                 ),
               ),
-            ),
-            Container(
-              width: 116,
-              margin: const EdgeInsets.only(left: 10),
-              padding: const EdgeInsets.only(left: 4),
-              decoration: BoxDecoration(
-                border: Border(left: BorderSide(color: kDivider)),
+              Container(
+                width: 80,
+                margin: const EdgeInsets.only(left: 10),
+                padding: const EdgeInsets.only(left: 4),
+                decoration: BoxDecoration(
+                  border: Border(left: BorderSide(color: kDivider)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    _rowAction(
+                      tooltip: '定位',
+                      icon: Icons.my_location_outlined,
+                      color: ref == null ? kTextFaint : kTextSecondary,
+                      onPressed: ref == null
+                          ? null
+                          : () => locateSource(context, _images, ref),
+                    ),
+                    _rowAction(
+                      tooltip: '删除',
+                      icon: Icons.delete_outline,
+                      onPressed: () => _deleteInfo(index),
+                    ),
+                  ],
+                ),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  _rowAction(
-                    tooltip: '定位',
-                    icon: Icons.my_location_outlined,
-                    color: ref == null ? kTextFaint : kTextSecondary,
-                    onPressed: ref == null
-                        ? null
-                        : () => locateSource(context, _images, ref),
-                  ),
-                  _rowAction(
-                    tooltip: '编辑',
-                    icon: Icons.edit_outlined,
-                    onPressed: () => _editInfo(index),
-                  ),
-                  _rowAction(
-                    tooltip: '删除',
-                    icon: Icons.delete_outline,
-                    onPressed: () => _deleteInfo(index),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

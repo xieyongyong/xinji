@@ -121,6 +121,45 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('统计累计实发卡片在窄屏使用紧凑尺寸', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 900);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    await tester.pumpWidget(fixture.app(const StatsPage(),
+        state: fixture.MemoryState([fixture.pay(2026, 1, 100000)])));
+    await tester.pumpAndSettle();
+
+    final card = tester
+        .widget<Container>(find.byKey(const ValueKey('stats-overview-card')));
+    expect(card.padding, const EdgeInsets.all(14));
+    final key = find.byKey(const ValueKey('stats-overview-card'));
+    final narrowSize = tester.getSize(key);
+    expect(narrowSize.width, lessThan(380));
+    tester.view.physicalSize = const Size(800, 900);
+    await tester.pumpAndSettle();
+    final wideCard = tester.widget<Container>(key);
+    expect(wideCard.padding, const EdgeInsets.all(20));
+    expect(tester.getSize(key).height, lessThan(narrowSize.height));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('工资详情卡片先显示实发标签再显示金额', (tester) async {
+    final record = fixture.pay(2026, 1, 100000).copyWith(id: 1);
+    await tester.pumpWidget(fixture.app(const DetailPage(recordId: 1),
+        state: fixture.MemoryState([record])));
+    await tester.pumpAndSettle();
+
+    final label =
+        tester.getRect(find.byKey(const ValueKey('detail-net-label')));
+    final amount =
+        tester.getRect(find.byKey(const ValueKey('detail-net-value')));
+    expect(label.bottom, lessThanOrEqualTo(amount.top));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('信息说明弹框提供主题色知道了按钮和正文样式', (tester) async {
     await tester.pumpWidget(fixture.app(
         const Scaffold(

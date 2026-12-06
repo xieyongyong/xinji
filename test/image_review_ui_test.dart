@@ -156,7 +156,7 @@ void main() {
     expect(inputFill, Colors.transparent);
   });
 
-  testWidgets('核对明细收入与扣款只用颜色区分，金额和固定操作列对齐', (tester) async {
+  testWidgets('核对明细整行可编辑，收窄操作列并保持金额对齐', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 900);
     addTearDown(() {
@@ -196,10 +196,14 @@ void main() {
         .map((element) => (element.widget as IconButton).onPressed != null)
         .toList();
     expect(enabled.where((isEnabled) => isEnabled), hasLength(2));
+    expect(find.byTooltip('编辑'), findsNothing);
     expect(tester.getRect(locateButtons.first).center.dx,
-        lessThan(tester.getRect(find.byTooltip('编辑').first).center.dx));
-    expect(tester.getRect(find.byTooltip('编辑').first).center.dx,
         lessThan(tester.getRect(find.byTooltip('删除').first).center.dx));
+    await tester.tap(find.text('基本工资'));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑项目'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
@@ -248,11 +252,15 @@ void main() {
     final locateButtons = find.byTooltip('定位');
     expect(locateButtons, findsNWidgets(7));
     expect(find.text('定位'), findsNothing); // 定位统一用图标，不再混用文字按钮。
-    final leftEdges = List.generate(
-      locateButtons.evaluate().length,
-      (index) => tester.getRect(locateButtons.at(index)).left,
-    );
-    expect(leftEdges.toSet(), hasLength(1));
+    for (final locator in locateButtons.evaluate()) {
+      expect(tester.getRect(find.byWidget(locator.widget)).right,
+          lessThanOrEqualTo(390));
+    }
+    await tester.tap(find.text('张三'));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑信息项'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
