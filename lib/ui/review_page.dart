@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_settings.dart';
 import '../core/money.dart';
@@ -22,6 +23,7 @@ import 'widgets/image_viewer.dart';
 import 'widgets/info_hint.dart';
 import 'widgets/import_progress_panel.dart';
 import 'widgets/period_picker.dart';
+import 'widgets/swipe_reveal.dart';
 
 /// 校对 / 新建 / 编辑三合一页面。
 ///
@@ -104,6 +106,7 @@ class ReviewPage extends StatefulWidget {
 }
 
 class _ReviewPageState extends State<ReviewPage> {
+  static const _swipeHintKey = 'review_swipe_remove_hint_shown';
   late int _year;
   late int _month;
   late String _recordType;
@@ -283,6 +286,23 @@ class _ReviewPageState extends State<ReviewPage> {
 
     // 4) 绩效自动计算
     _applyPerfFormula();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showSwipeHint());
+  }
+
+  Future<void> _showSwipeHint() async {
+    if (!mounted || _items.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_swipeHintKey) ?? false) return;
+    await prefs.setBool(_swipeHintKey, true);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('左滑项目可进行移除'),
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(label: '知道了', onPressed: () {}),
+      ),
+    );
   }
 
   /// 按模板顺序重排明细与信息项（原地改 [_items] / [_infos]）。
@@ -553,12 +573,16 @@ class _ReviewPageState extends State<ReviewPage> {
 
   /// 侧滑删除明细项：先二次确认，避免误删。
   Future<void> _deleteItem(int index) async {
-    final name = _items[index].name.isEmpty ? '这项' : _items[index].name;
+    final item = _items[index];
+    final name = item.name.isEmpty ? '这项' : item.name;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('删除这一项？'),
-        content: Text('$name 将从明细里移除。', style: const TextStyle(height: 1.6)),
+        content: Text(
+          '$name（${displayCents(item.amountCents.abs())}）将从明细里移除。',
+          style: const TextStyle(height: 1.6),
+        ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -586,7 +610,10 @@ class _ReviewPageState extends State<ReviewPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('删除这一项？'),
-        content: Text('$name 将从信息项里移除。', style: const TextStyle(height: 1.6)),
+        content: Text(
+          '$name（${_infos[index].value}）将从信息项里移除。',
+          style: const TextStyle(height: 1.6),
+        ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -994,11 +1021,17 @@ class _ReviewPageState extends State<ReviewPage> {
     final missing = [_grossCtrl, _deductionCtrl, _netCtrl]
         .any((c) => _parseCtrl(c) == null);
     final hasIssues = issues.isNotEmpty;
+    final successColor = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF79C99A)
+        : const Color(0xFF287D46);
+    final successBg = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF183629)
+        : const Color(0xFFEAF5ED);
     final titleColor = hasIssues
         ? Theme.of(context).colorScheme.error
         : missing
             ? kWarnText
-            : kInfoText;
+            : successColor;
     return Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Material(
@@ -1006,7 +1039,7 @@ class _ReviewPageState extends State<ReviewPage> {
                 ? Theme.of(context).colorScheme.errorContainer
                 : missing
                     ? kWarnBg
-                    : kInfoBg,
+                    : successBg,
             borderRadius: BorderRadius.circular(12),
             child: ListTile(
               leading: Icon(
@@ -1696,10 +1729,11 @@ class _ReviewPageState extends State<ReviewPage> {
         : formatCents(item.amountCents.abs());
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
-      child: SizedBox(
-        height: 48,
-        child: InkWell(
-          onTap: () => _editItem(index),
+      child: SwipeReveal(
+        onTap: () => _editItem(index),
+        onDelete: () => _deleteItem(index),
+        child: SizedBox(
+          height: 48,
           child: Row(
             children: [
               if (_conflictingNames.contains(normalizeName(item.name))) ...[
@@ -1740,36 +1774,21 @@ class _ReviewPageState extends State<ReviewPage> {
                 ),
               ),
               const SizedBox(width: 4),
-              Container(
-                width: 80,
-                margin: const EdgeInsets.only(left: 4),
-                padding: const EdgeInsets.only(left: 4),
-                decoration: BoxDecoration(
-                  border: Border(left: BorderSide(color: kDivider)),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    _rowAction(
-                      tooltip: '定位',
-                      icon: Icons.my_location_outlined,
-                      color: canLocate ? kTextSecondary : kTextFaint,
-                      onPressed: canLocate
-                          ? () => locateSource(context, _images, {
-                                'image': _images.indexWhere((image) =>
-                                    image.filePath == item.sourcePath),
-                                if (item.sourceBounds != null)
-                                  'box': item.sourceBounds,
-                              })
-                          : null,
-                    ),
-                    _rowAction(
-                      tooltip: '删除',
-                      icon: Icons.delete_outline,
-                      onPressed: () => _deleteItem(index),
-                    ),
-                  ],
-                ),
+              SizedBox(
+                width: 40,
+                child: canLocate
+                    ? _rowAction(
+                        tooltip: '定位',
+                        icon: Icons.my_location_outlined,
+                        color: kTextSecondary,
+                        onPressed: () => locateSource(context, _images, {
+                          'image': _images.indexWhere(
+                              (image) => image.filePath == item.sourcePath),
+                          if (item.sourceBounds != null)
+                            'box': item.sourceBounds,
+                        }),
+                      )
+                    : null,
               ),
             ],
           ),
@@ -1900,12 +1919,14 @@ class _ReviewPageState extends State<ReviewPage> {
   Widget _infoRow(int index) {
     final info = _infos[index];
     final ref = _fieldRef('info:${info.name}');
+    final canLocate = validSource(_images, ref);
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
-      child: SizedBox(
-        height: 48,
-        child: InkWell(
-          onTap: () => _editInfo(index),
+      child: SwipeReveal(
+        onTap: () => _editInfo(index),
+        onDelete: () => _deleteInfo(index),
+        child: SizedBox(
+          height: 48,
           child: Row(
             children: [
               Expanded(
@@ -1931,31 +1952,16 @@ class _ReviewPageState extends State<ReviewPage> {
                   ),
                 ),
               ),
-              Container(
-                width: 80,
-                margin: const EdgeInsets.only(left: 10),
-                padding: const EdgeInsets.only(left: 4),
-                decoration: BoxDecoration(
-                  border: Border(left: BorderSide(color: kDivider)),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    _rowAction(
-                      tooltip: '定位',
-                      icon: Icons.my_location_outlined,
-                      color: ref == null ? kTextFaint : kTextSecondary,
-                      onPressed: ref == null
-                          ? null
-                          : () => locateSource(context, _images, ref),
-                    ),
-                    _rowAction(
-                      tooltip: '删除',
-                      icon: Icons.delete_outline,
-                      onPressed: () => _deleteInfo(index),
-                    ),
-                  ],
-                ),
+              SizedBox(
+                width: 40,
+                child: canLocate
+                    ? _rowAction(
+                        tooltip: '定位',
+                        icon: Icons.my_location_outlined,
+                        color: kTextSecondary,
+                        onPressed: () => locateSource(context, _images, ref),
+                      )
+                    : null,
               ),
             ],
           ),

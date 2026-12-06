@@ -24,6 +24,7 @@ import 'salary_template_page.dart';
 import 'theme.dart';
 import 'widgets/app_tip.dart';
 import 'widgets/info_hint.dart';
+import 'widgets/hsv_palette_picker.dart';
 import 'widgets/pin_confirm_dialog.dart';
 import 'update_dialog.dart';
 
@@ -968,6 +969,7 @@ class _SettingsPageState extends State<SettingsPage> {
     var up = settings.upColor;
     var down = settings.downColor;
     var role = _PaletteRole.primary;
+    var pickerColor = HSVColor.fromColor(primary);
 
     Color valueFor(_PaletteRole value) => switch (value) {
           _PaletteRole.primary => primary,
@@ -987,6 +989,7 @@ class _SettingsPageState extends State<SettingsPage> {
         case _PaletteRole.down:
           down = color;
       }
+      pickerColor = HSVColor.fromColor(color);
     }
 
     final apply = await showDialog<bool>(
@@ -994,6 +997,12 @@ class _SettingsPageState extends State<SettingsPage> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) {
           final selectedColor = valueFor(role);
+          final hex = selectedColor
+              .toARGB32()
+              .toRadixString(16)
+              .padLeft(8, '0')
+              .substring(2)
+              .toUpperCase();
           return AlertDialog(
             title: const Text('主题调色盘'),
             content: SizedBox(
@@ -1003,11 +1012,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('先选需要调整的颜色，再直接点选色板。主色、辅色和涨跌色可以分别设置。',
+                    Text('选择一套完整配色，或拖动色环和色板分别自定义主辅色与涨跌色。',
                         style: TextStyle(
                             fontSize: 13, height: 1.55, color: kTextBody)),
-                    const SizedBox(height: 16),
-                    Text('常用组合',
+                    const SizedBox(height: 14),
+                    Text('常用配色',
                         style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -1017,18 +1026,20 @@ class _SettingsPageState extends State<SettingsPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (var i = 0; i < kSeedSchemes.length; i++)
-                          _palettePresetChip(
-                            scheme: kSeedSchemes[i],
-                            selected: presetIndex == i &&
-                                primary == kSeedSchemes[i].seed &&
-                                accent == kSeedSchemes[i].accent,
+                        for (final index in kVisibleSeedSchemeIndices)
+                          _palettePresetCard(
+                            scheme: kSeedSchemes[index],
+                            selected: presetIndex == index &&
+                                primary == kSeedSchemes[index].seed &&
+                                accent == kSeedSchemes[index].accent,
                             onTap: () => setDialogState(() {
-                              presetIndex = i;
-                              primary = kSeedSchemes[i].seed;
-                              accent = kSeedSchemes[i].accent;
+                              presetIndex = index;
+                              primary = kSeedSchemes[index].seed;
+                              accent = kSeedSchemes[index].accent;
                               up = const Color(0xFFC62828);
                               down = const Color(0xFF2E7D32);
+                              role = _PaletteRole.primary;
+                              pickerColor = HSVColor.fromColor(primary);
                             }),
                           ),
                       ],
@@ -1044,96 +1055,94 @@ class _SettingsPageState extends State<SettingsPage> {
                             selected: role == item,
                             avatar: CircleAvatar(
                                 radius: 6, backgroundColor: valueFor(item)),
-                            onSelected: (_) =>
-                                setDialogState(() => role = item),
+                            onSelected: (_) => setDialogState(() {
+                              role = item;
+                              pickerColor = HSVColor.fromColor(valueFor(item));
+                            }),
                           ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    Text('选择${role.label}',
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: kTextSecondary)),
-                    const SizedBox(height: 8),
-                    GridView.count(
-                      crossAxisCount: 5,
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      mainAxisSpacing: 6,
-                      crossAxisSpacing: 6,
-                      childAspectRatio: .95,
-                      children: [
-                        for (final choice in kPaletteColors)
-                          Tooltip(
-                            message: choice.name,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () => setDialogState(
-                                  () => setValue(role, choice.color)),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: selectedColor == choice.color
-                                      ? choice.color.withValues(alpha: .12)
-                                      : kSurface,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                      color: selectedColor == choice.color
-                                          ? choice.color
-                                          : kDivider,
-                                      width: selectedColor == choice.color
-                                          ? 1.6
-                                          : 1),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 10,
-                                      backgroundColor: choice.color,
-                                      child: selectedColor == choice.color
-                                          ? const Icon(Icons.check,
-                                              size: 13, color: Colors.white)
-                                          : null,
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(choice.name,
-                                        maxLines: 1,
-                                        style: TextStyle(
-                                            fontSize: 9.5,
-                                            color: kTextSecondary)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+                    const SizedBox(height: 4),
+                    Center(
+                      child: HsvPalettePicker(
+                        color: pickerColor.toColor(),
+                        size: 228,
+                        onChanged: (color) => setDialogState(() {
+                          setValue(role, color);
+                          presetIndex = settings.seedIndex;
+                        }),
+                      ),
+                    ),
+                    Center(
+                      child: Text('${role.label}  #$hex',
+                          style:
+                              TextStyle(fontSize: 11.5, color: kTextSecondary)),
                     ),
                     const SizedBox(height: 14),
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 9),
+                      padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                          color: kSurfaceAlt,
-                          borderRadius: BorderRadius.circular(12)),
-                      child: Row(
+                        color: kSurfaceAlt,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: kDivider),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          for (final item in _PaletteRole.values)
+                          Row(children: [
                             Expanded(
-                              child: Column(
-                                children: [
-                                  CircleAvatar(
-                                      radius: 10,
-                                      backgroundColor: valueFor(item)),
-                                  const SizedBox(height: 4),
-                                  Text(item.label,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                          fontSize: 9.5,
-                                          color: kTextSecondary)),
-                                ],
-                              ),
+                              child: Text('效果预览',
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: kTextSecondary)),
                             ),
+                            Text('工资   奖金',
+                                style:
+                                    TextStyle(fontSize: 10, color: kTextHint)),
+                          ]),
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: primary,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(children: [
+                              const Icon(Icons.account_balance_wallet_outlined,
+                                  color: Colors.white, size: 17),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text('本月实发',
+                                    style: TextStyle(
+                                        color: Colors.white, fontSize: 12)),
+                              ),
+                              Text('¥8,520.00',
+                                  style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14)),
+                            ]),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(children: [
+                            _previewPill('工资', primary),
+                            const SizedBox(width: 6),
+                            _previewPill('奖金', accent),
+                            const Spacer(),
+                            Text('+¥320',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: up)),
+                            const SizedBox(width: 8),
+                            Text('−¥45',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: down)),
+                          ]),
                         ],
                       ),
                     ),
@@ -1163,28 +1172,69 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _palettePresetChip({
+  Widget _palettePresetCard({
     required SeedScheme scheme,
     required bool selected,
     required VoidCallback onTap,
   }) =>
       InkWell(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(11),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          width: 72,
+          padding: const EdgeInsets.all(5),
           decoration: BoxDecoration(
-              color: selected ? scheme.seed.withValues(alpha: .12) : kSurface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: selected ? scheme.seed : kDivider)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            CircleAvatar(radius: 7, backgroundColor: scheme.seed),
-            const SizedBox(width: 4),
-            CircleAvatar(radius: 7, backgroundColor: scheme.accent),
-            const SizedBox(width: 6),
-            Text(scheme.name, style: TextStyle(fontSize: 11, color: kTextBody)),
+            color: selected ? scheme.seed.withValues(alpha: .08) : kSurface,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+                color: selected ? scheme.seed : kDivider,
+                width: selected ? 1.5 : 1),
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(
+              height: 34,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: Row(children: [
+                  Expanded(
+                    flex: 2,
+                    child: Column(children: [
+                      Expanded(child: ColoredBox(color: scheme.seed)),
+                      Expanded(child: ColoredBox(color: scheme.accent)),
+                    ]),
+                  ),
+                  Expanded(
+                    child: Column(children: [
+                      const Expanded(
+                          child: ColoredBox(color: Color(0xFFC62828))),
+                      const Expanded(
+                          child: ColoredBox(color: Color(0xFF2E7D32))),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(scheme.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                    color: selected ? kTextPrimary : kTextSecondary)),
           ]),
         ),
+      );
+
+  Widget _previewPill(String label, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: .12),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 10.5, fontWeight: FontWeight.w600, color: color)),
       );
 
   /// 诊断日志。
@@ -1286,6 +1336,10 @@ class _SettingsPageState extends State<SettingsPage> {
         final f = File('${dir.path}/$name');
         if (!await f.exists()) continue;
         var content = await f.readAsString();
+        content = CrashLog.sanitize(content).replaceAllMapped(
+          RegExp(r'(图\d+ 开始分块 ).*?( clean=)'),
+          (match) => '${match[1]}[图片名已隐藏]${match[2]}',
+        );
         if (content.length > 3000) {
           content = content.substring(content.length - 3000);
         }
@@ -1313,75 +1367,51 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// Quick theme presets plus a single entry for editing all palette roles.
   Widget _swatches(AppSettings settings) {
-    final custom = settings.customSeedValue != null;
+    final custom = settings.customSeedValue != null ||
+        settings.customAccentValue != null ||
+        settings.upColorValue != 0xFFC62828 ||
+        settings.downColorValue != 0xFF2E7D32;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text('常用配色',
+          Row(children: [
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('主题配色',
                         style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                             color: kTextPrimary)),
                     const SizedBox(height: 2),
-                    Text('点选主题，或单独调整四种颜色',
+                    Text('预览包含工资、奖金和涨跌颜色',
                         style: TextStyle(fontSize: 10.5, color: kTextHint)),
-                  ])),
-              TextButton.icon(
-                onPressed: () => _editColorPalette(settings),
-                icon: const Icon(Icons.palette_outlined, size: 17),
-                label: const Text('调色盘'),
-              ),
-            ],
-          ),
+                  ]),
+            ),
+            TextButton.icon(
+              onPressed: () => _editColorPalette(settings),
+              icon: const Icon(Icons.palette_outlined, size: 17),
+              label: const Text('自定义'),
+            ),
+          ]),
           const SizedBox(height: 8),
           Wrap(
-            spacing: 10,
+            spacing: 8,
             runSpacing: 8,
             children: [
-              for (var i = 0; i < kSeedSchemes.length; i++)
-                Tooltip(
-                  message: '${kSeedSchemes[i].name}配色',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => settings.setSeedIndex(i),
-                    child: SizedBox(
-                      width: 48,
-                      child: Column(children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 150),
-                          width: 29,
-                          height: 29,
-                          decoration: BoxDecoration(
-                            color: kSeedSchemes[i].seed,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                                color: !custom && settings.seedIndex == i
-                                    ? kTextPrimary
-                                    : Colors.transparent,
-                                width: 2),
-                          ),
-                          child: !custom && settings.seedIndex == i
-                              ? const Icon(Icons.check,
-                                  size: 15, color: Colors.white)
-                              : null,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(kSeedSchemes[i].name,
-                            style: TextStyle(
-                                fontSize: 9.5,
-                                color: !custom && settings.seedIndex == i
-                                    ? kTextPrimary
-                                    : kTextHint)),
-                      ]),
-                    ),
+              for (final index in kVisibleSeedSchemeIndices)
+                _palettePresetCard(
+                  scheme: kSeedSchemes[index],
+                  selected: !custom && settings.seedIndex == index,
+                  onTap: () => settings.setColorPalette(
+                    presetIndex: index,
+                    seedArgb: kSeedSchemes[index].seed.toARGB32(),
+                    accentArgb: kSeedSchemes[index].accent.toARGB32(),
+                    upArgb: 0xFFC62828,
+                    downArgb: 0xFF2E7D32,
                   ),
                 ),
             ],
@@ -1394,24 +1424,27 @@ class _SettingsPageState extends State<SettingsPage> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: kDivider)),
             child: Row(children: [
-              _paletteRolePreview('工资', settings.themeSeed),
-              _paletteRolePreview('奖金', settings.themeAccent),
-              _paletteRolePreview('上涨', settings.upColor),
-              _paletteRolePreview('下跌', settings.downColor),
+              _previewPill('工资', settings.themeSeed),
+              const SizedBox(width: 5),
+              _previewPill('奖金', settings.themeAccent),
+              const Spacer(),
+              Text('+¥320',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: settings.upColor)),
+              const SizedBox(width: 7),
+              Text('−¥45',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: settings.downColor)),
             ]),
           ),
         ],
       ),
     );
   }
-
-  Widget _paletteRolePreview(String label, Color color) => Expanded(
-        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          CircleAvatar(radius: 7, backgroundColor: color),
-          const SizedBox(width: 4),
-          Text(label, style: TextStyle(fontSize: 9.5, color: kTextSecondary)),
-        ]),
-      );
 
   /// 选「切后台多久回来要重新验证」。0 秒 = 切走就锁。
   Future<void> _pickLockDelay(

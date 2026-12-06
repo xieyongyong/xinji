@@ -46,6 +46,7 @@ object OcrBridge {
     private var nextJob = 0
     private var activeJob = 0
     private var progress: ((Map<String, Any>) -> Unit)? = null
+    private var cancelRequested = false
 
     /** 是否在识别前刷掉浅灰水印（Dart 设置里可关） */
     private var deWatermark: Boolean = true
@@ -103,6 +104,11 @@ object OcrBridge {
             msg.replyTo = reply
             try {
                 m.send(msg)
+                if (cancelRequested) {
+                    val cancel = Message.obtain(null, OcrService.MSG_CANCEL)
+                    cancel.arg1 = activeJob
+                    m.send(cancel)
+                }
             } catch (t: Throwable) {
                 finishWithError("识别服务通信失败：${t.message}")
             }
@@ -137,6 +143,21 @@ object OcrBridge {
                 recognize(context, list, clean, result, onProgress)
             }
 
+            "cancel" -> {
+                val active = pending != null
+                if (active) {
+                    cancelRequested = true
+                    try {
+                        val msg = Message.obtain(null, OcrService.MSG_CANCEL)
+                        msg.arg1 = activeJob
+                        messenger?.send(msg)
+                    } catch (_: Throwable) {
+                        // The service may already have completed the request.
+                    }
+                }
+                result.success(active)
+            }
+
             else -> result.notImplemented()
         }
     }
@@ -154,6 +175,7 @@ object OcrBridge {
         }
         pending = result
         activeJob = ++nextJob
+        cancelRequested = false
         progress = onProgress
         paths = ArrayList(list)
         deWatermark = clean
@@ -192,6 +214,7 @@ object OcrBridge {
     private fun takePending(): MethodChannel.Result? {
         val result = pending ?: return null
         pending = null
+        cancelRequested = false
         progress = null
         main.removeCallbacks(timeoutTask)
         main.removeCallbacks(connectTimeoutTask)

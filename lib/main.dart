@@ -20,31 +20,127 @@ final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(const StartupGate());
+}
 
-  // 先装异常捕获，后面任何初始化出错都能落盘
-  await CrashLog.init();
+/// Shows an immediate local loading screen while the database and preferences
+/// are initialized, then swaps in the application without a second blank frame.
+class StartupGate extends StatefulWidget {
+  const StartupGate({super.key});
 
-  final appState = AppState();
-  final lock = LockService();
-  final settings = AppSettings();
+  @override
+  State<StartupGate> createState() => _StartupGateState();
+}
 
-  await settings.load();
-  await lock.load();
-  await appState.init();
+class _StartupGateState extends State<StartupGate> {
+  String _stage = '正在准备本地数据';
+  String? _error;
+  XinJiApp? _app;
 
-  // 后台隐私保护分两层：
-  //   可见层 —— Flutter 毛玻璃遮罩（见下方 _PrivacyMask），inactive 时画上；
-  //   兜底层 —— 原生 FLAG_SECURE，onPause 加、onResume 清。
-  // 启动时把用户设置推一次，之后设置页变更时也会实时同步（见 AppSettings.setPrivacyMask）。
-  await PrivacyChannel.setEnabled(settings.privacyMask);
-  // 预取应用图标 + 预渲染磨砂纹理：后台遮罩要用，进后台后才画就来不及了。
-  // 两者互不依赖，并行做，别串起来拖慢启动。
-  await Future.wait([
-    PrivacyChannel.preloadAppIcon(),
-    FrostTexture.preload(),
-  ]);
+  @override
+  void initState() {
+    super.initState();
+    _initialize();
+  }
 
-  runApp(XinJiApp(state: appState, lock: lock, settings: settings));
+  Future<void> _initialize() async {
+    setState(() {
+      _error = null;
+      _app = null;
+      _stage = '正在准备本地数据';
+    });
+    try {
+      await CrashLog.init();
+      final appState = AppState();
+      final lock = LockService();
+      final settings = AppSettings();
+
+      if (mounted) setState(() => _stage = '正在读取设置');
+      await settings.load();
+      await lock.load();
+      if (mounted) setState(() => _stage = '正在加载工资记录');
+      await appState.init();
+
+      // Native privacy protection is enabled before the first app screen.
+      await PrivacyChannel.setEnabled(settings.privacyMask);
+      if (mounted) setState(() => _stage = '正在整理显示效果');
+      await Future.wait([
+        PrivacyChannel.preloadAppIcon(),
+        FrostTexture.preload(),
+      ]);
+
+      if (mounted) {
+        setState(() {
+          _app = XinJiApp(state: appState, lock: lock, settings: settings);
+        });
+      }
+    } catch (error, stack) {
+      CrashLog.note('启动初始化失败：$error\n$stack');
+      if (mounted) setState(() => _error = '本地数据暂时无法载入，请重试。');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = _app;
+    if (app != null) return app;
+
+    const color = Color(0xFF3F6FB5);
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: color),
+        scaffoldBackgroundColor: const Color(0xFFF7F8FA),
+      ),
+      home: Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: const Icon(Icons.account_balance_wallet_outlined,
+                        color: Colors.white, size: 32),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('薪迹',
+                      style:
+                          TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 20),
+                  if (_error == null) ...[
+                    const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.5)),
+                    const SizedBox(height: 12),
+                    Text(_stage,
+                        style: const TextStyle(
+                            fontSize: 13, color: Color(0xFF707780))),
+                  ] else ...[
+                    Text(_error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 13, color: Color(0xFF707780))),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                        onPressed: _initialize, child: const Text('重试')),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class XinJiApp extends StatefulWidget {
@@ -154,6 +250,8 @@ class _ThemedApp extends StatelessWidget {
     // 只订阅真正影响这里的字段：锁状态变化不再重建整棵 MaterialApp。
     final seedColor =
         context.select<AppSettings, int>((s) => s.themeSeed.toARGB32());
+    final accentColor =
+        context.select<AppSettings, int>((s) => s.themeAccent.toARGB32());
     final themeMode =
         context.select<AppSettings, ThemeMode>((s) => s.materialThemeMode);
     final locked =
@@ -167,9 +265,13 @@ class _ThemedApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       navigatorKey: rootNavigatorKey,
       theme: buildTheme(
-          brightness: Brightness.light, customSeed: Color(seedColor)),
-      darkTheme:
-          buildTheme(brightness: Brightness.dark, customSeed: Color(seedColor)),
+          brightness: Brightness.light,
+          customSeed: Color(seedColor),
+          customAccent: Color(accentColor)),
+      darkTheme: buildTheme(
+          brightness: Brightness.dark,
+          customSeed: Color(seedColor),
+          customAccent: Color(accentColor)),
       themeMode: themeMode,
       // 全局浮层：下载进度条/安装提示贴在所有页面底部，切到统计/设置/详情都不消失。
       //

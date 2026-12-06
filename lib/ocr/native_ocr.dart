@@ -55,6 +55,19 @@ class NativeOcr {
   /// 通道是否可用（只有 Android 有原生实现）
   static bool get available => Platform.isAndroid;
 
+  /// Requests cancellation of the current native job. The service stops after
+  /// its current OCR tile so it can release native bitmap/model resources.
+  static Future<bool> cancel() async {
+    if (!available || _activeRequest == null) return false;
+    try {
+      return await _channel.invokeMethod<bool>('cancel') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 识别一批图（一次绑定、一次回传，比逐张调用省事也省时间）。
   ///
   /// [deWatermark] = false 时不刷浅灰水印：留给"这张图没有水印、
@@ -137,7 +150,9 @@ class NativeOcr {
           bottom: _num(cells[4]),
         ));
       }
-      out.add(OcrText(lines, map['text']?.toString() ?? '', width: (map['width'] as num?)?.toDouble(), height: (map['height'] as num?)?.toDouble()));
+      out.add(OcrText(lines, map['text']?.toString() ?? '',
+          width: (map['width'] as num?)?.toDouble(),
+          height: (map['height'] as num?)?.toDouble()));
     }
     return out;
   }

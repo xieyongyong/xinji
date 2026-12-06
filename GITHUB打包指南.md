@@ -4,7 +4,7 @@
 > 编译在 GitHub 的服务器上跑，你电脑只需要一个浏览器 + git。
 > 编译完 APK 会自动挂到一个固定下载链接上，手机点开就能装。
 
-当前最新版是 **2.7.10**：[查看 Release 和 APK](https://github.com/xieyongyong/xinji/releases/tag/v2.7.10)。
+当前最新版是 **2.7.11**：[查看 Release 和 APK](https://github.com/xieyongyong/xinji/releases/tag/v2.7.11)。
 
 ---
 

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// 一套可选配色：只定义一个种子色，整套配色由 ColorScheme.fromSeed 派生。
+/// A complete preset with independently chosen salary and bonus colors.
 class SeedScheme {
   final String name;
   final Color seed;
@@ -8,37 +8,8 @@ class SeedScheme {
   const SeedScheme(this.name, this.seed, this.accent);
 }
 
-class PaletteColor {
-  final String name;
-  final Color color;
-  const PaletteColor(this.name, this.color);
-}
-
-/// Direct-pick colors for the four independent palette roles.
-const kPaletteColors = <PaletteColor>[
-  PaletteColor('玫红', Color(0xFFB4434C)),
-  PaletteColor('莓果', Color(0xFFC2185B)),
-  PaletteColor('珊瑚', Color(0xFFE45B5B)),
-  PaletteColor('橘红', Color(0xFFE65C32)),
-  PaletteColor('橙色', Color(0xFFE67822)),
-  PaletteColor('琥珀', Color(0xFFB98000)),
-  PaletteColor('橄榄', Color(0xFF718A28)),
-  PaletteColor('绿色', Color(0xFF2E7D32)),
-  PaletteColor('翡翠', Color(0xFF16846A)),
-  PaletteColor('青绿', Color(0xFF00796B)),
-  PaletteColor('青蓝', Color(0xFF008A9A)),
-  PaletteColor('天蓝', Color(0xFF1685C0)),
-  PaletteColor('蓝色', Color(0xFF1565C0)),
-  PaletteColor('靛蓝', Color(0xFF3F51B5)),
-  PaletteColor('紫罗兰', Color(0xFF673AB7)),
-  PaletteColor('紫色', Color(0xFF7B1FA2)),
-  PaletteColor('梅紫', Color(0xFF8E4B78)),
-  PaletteColor('棕色', Color(0xFF795548)),
-  PaletteColor('石墨', Color(0xFF54606A)),
-  PaletteColor('灰色', Color(0xFF757575)),
-];
-
-/// 5 套预设主色。顺序即设置页里的顺序，index 存进 SharedPreferences，别随意调整。
+/// Built-in schemes. Keep stored indices stable; the settings UI shows four
+/// complete previews while older saved selections remain readable.
 const kSeedSchemes = <SeedScheme>[
   SeedScheme('靛蓝', Color(0xFF3F6FB5), Color(0xFFB4671E)),
   SeedScheme('墨绿', Color(0xFF2E7D6B), Color(0xFFB44374)),
@@ -47,16 +18,9 @@ const kSeedSchemes = <SeedScheme>[
   SeedScheme('玫红', Color(0xFFB4434C), Color(0xFF347E78)),
 ];
 
-/// 从主色自动搭配相邻色相的奖金辅色。
-Color pairedAccent(Color seed) {
-  final hsv = HSVColor.fromColor(seed);
-  return HSVColor.fromAHSV(
-    1,
-    (hsv.hue + 145) % 360,
-    hsv.saturation.clamp(.48, .78).toDouble(),
-    hsv.value.clamp(.48, .74).toDouble(),
-  ).toColor();
-}
+/// Four complete scheme previews shown to users. Index 3 (warm orange) stays
+/// available for people who selected it before this compact preset layout.
+const kVisibleSeedSchemeIndices = <int>[0, 1, 3, 4];
 
 /// 涨跌色、收入/扣款色是语义色，不随主色方案变，避免"收入突然变紫"这种困惑。
 /// 收入/扣款按中国习惯：收入红、扣款绿（涨红跌绿），全 App 统一走这两个常量。
@@ -133,11 +97,11 @@ class AppPalette {
     surfaceAlt,
   );
 
-  AppPalette({required this.dark, required this.seed, Color? accent})
-      : accent = accent ?? pairedAccent(seed),
-        scheme = ColorScheme.fromSeed(
-            seedColor: seed,
-            brightness: dark ? Brightness.dark : Brightness.light);
+  AppPalette({required this.dark, required this.seed, required this.accent})
+      : scheme = ColorScheme.fromSeed(
+                seedColor: seed,
+                brightness: dark ? Brightness.dark : Brightness.light)
+            .copyWith(secondary: accent, tertiary: accent);
 }
 
 AppPalette _current = AppPalette(
@@ -161,8 +125,7 @@ void applyAppTheme(
   _current = AppPalette(
     dark: dark,
     seed: seed,
-    accent: customAccent ??
-        (customSeed == null ? kSeedSchemes[i].accent : pairedAccent(seed)),
+    accent: customAccent ?? kSeedSchemes[i].accent,
   );
 }
 
@@ -170,10 +133,13 @@ void applyAppTheme(
 ThemeData buildTheme(
     {Brightness brightness = Brightness.light,
     int seedIndex = 0,
-    Color? customSeed}) {
+    Color? customSeed,
+    Color? customAccent}) {
   final i = seedIndex < 0 || seedIndex >= kSeedSchemes.length ? 0 : seedIndex;
   final seed = customSeed ?? kSeedSchemes[i].seed;
-  final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+  final accent = customAccent ?? kSeedSchemes[i].accent;
+  final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness)
+      .copyWith(secondary: accent, tertiary: accent);
   final dark = brightness == Brightness.dark;
   final scaffold = dark
       ? const Color(0xFF121417)

@@ -72,8 +72,8 @@ class DetailPage extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
                               color: kSeed),
                         ),
                       ),
@@ -160,7 +160,7 @@ class DetailPage extends StatelessWidget {
               color: kIncome,
               items: incomes,
               sum: incomeSum,
-              sumLabel: '收入明细合计',
+              sumLabel: '合计',
             ),
           if (incomes.isNotEmpty) const SizedBox(height: 14),
           if (deductions.isNotEmpty)
@@ -171,7 +171,7 @@ class DetailPage extends StatelessWidget {
               color: kDeduction,
               items: deductions,
               sum: deductionSum,
-              sumLabel: '扣款明细合计',
+              sumLabel: '合计',
             ),
           if (deductions.isNotEmpty) const SizedBox(height: 14),
           if (record.infos.isNotEmpty) ...[

@@ -8,6 +8,7 @@ import '../state/app_state.dart';
 import '../stats/salary_stats.dart';
 import 'theme.dart';
 import 'widgets/comparison_change_card.dart';
+import 'widgets/info_hint.dart';
 
 /// 两期逐项对比：看出哪一项多了、哪一项少了。
 ///
@@ -153,12 +154,6 @@ class _ComparePageState extends State<ComparePage> {
             _metricCard(cmp),
           const SizedBox(height: 14),
           if (cmp.infoDiffs.isNotEmpty) _infoCard(cmp.infoDiffs),
-          const SizedBox(height: 12),
-          Text(
-            '说明：金额变多与变少用不同颜色区分（红涨绿跌，可在设置里改配色）。'
-            '扣款项变多意味着从工资里扣得更多。系数与信息项只做参考，不计入合计。',
-            style: TextStyle(fontSize: 11, color: kTextHint, height: 1.5),
-          ),
         ],
       ),
     );
@@ -191,7 +186,7 @@ class _ComparePageState extends State<ComparePage> {
               '基准期', aKey, bKey, periods, (v) => setState(() => _keyA = v)),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
+          padding: const EdgeInsets.fromLTRB(6, 18, 6, 0),
           child: SizedBox(
             width: 38,
             height: 38,
@@ -431,11 +426,28 @@ class _ComparePageState extends State<ComparePage> {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: cardDecoration(),
-      child: _comparisonTable([
-        ('应发', c.a.monthlyGross, c.b.monthlyGross),
-        ('代扣', c.a.monthlyDeduction, c.b.monthlyDeduction),
-        ('实发', c.a.monthlyNet, c.b.monthlyNet),
-      ]),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Expanded(
+                child: Text('合计变化',
+                    style:
+                        TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+            const InfoHint(
+              title: '金额对比说明',
+              text: '金额变化会按主题里的涨跌颜色显示。扣款增加代表从工资中扣除的金额增加。'
+                  '绩效系数和信息项只作参考，不计入合计。',
+            ),
+          ]),
+          const SizedBox(height: 4),
+          _comparisonTable([
+            ('应发', c.a.monthlyGross, c.b.monthlyGross),
+            ('代扣', c.a.monthlyDeduction, c.b.monthlyDeduction),
+            ('实发', c.a.monthlyNet, c.b.monthlyNet),
+          ]),
+        ],
+      ),
     );
   }
 
@@ -465,6 +477,28 @@ class _ComparePageState extends State<ComparePage> {
           ),
         );
 
+    Widget headerCell(String text,
+            {bool first = false, bool difference = false}) =>
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+          decoration: BoxDecoration(
+            color: difference ? kSeed.withValues(alpha: .10) : kSurfaceAlt,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: first ? TextAlign.left : TextAlign.right,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: difference ? kSeed : kTextPrimary,
+            ),
+          ),
+        );
+
     return Table(
       columnWidths: const {
         0: FixedColumnWidth(50),
@@ -479,25 +513,10 @@ class _ComparePageState extends State<ComparePage> {
       children: [
         TableRow(
           children: [
-            cell('项目',
-                align: TextAlign.left,
-                style: TextStyle(
-                    fontSize: 11.5,
-                    color: kTextBody,
-                    fontWeight: FontWeight.w600)),
-            cell('基准期',
-                style: TextStyle(
-                    fontSize: 11.5,
-                    color: kTextBody,
-                    fontWeight: FontWeight.w600)),
-            cell('对比期',
-                style: TextStyle(
-                    fontSize: 11.5,
-                    color: kTextBody,
-                    fontWeight: FontWeight.w600)),
-            cell('差额',
-                style: TextStyle(
-                    fontSize: 11.5, color: kSeed, fontWeight: FontWeight.w700)),
+            headerCell('项目', first: true),
+            headerCell('基准期'),
+            headerCell('对比期'),
+            headerCell('差额', difference: true),
           ],
         ),
         for (final (label, before, after) in rows)
@@ -1012,6 +1031,14 @@ class _ComparePageState extends State<ComparePage> {
             color: color,
             trailing: '实发差额',
             children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: InfoHint(
+                  title: '奖金对比说明',
+                  text: '奖金可能不定期发放、同月也可能有多笔，所以按记录逐项对比。'
+                      '金额变化按主题设置的涨跌颜色显示。',
+                ),
+              ),
               _comparisonTable([
                 ('应发', a.grossCents, b.grossCents),
                 ('代扣', a.deductionCents, b.deductionCents),
@@ -1051,12 +1078,6 @@ class _ComparePageState extends State<ComparePage> {
               _extraInfoRow('期间', '${a.periodYear}-${a.periodMonth}',
                   '${b.periodYear}-${b.periodMonth}'),
             ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '奖金不定期发放、同月可能多笔，因此按记录对比而非按月份。'
-            '金额变多/变少用不同颜色区分（红涨绿跌，可在设置里改配色）。',
-            style: TextStyle(fontSize: 11, color: kTextHint, height: 1.5),
           ),
         ],
       ),

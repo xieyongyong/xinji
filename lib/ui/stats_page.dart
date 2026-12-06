@@ -60,6 +60,13 @@ class _StatsPageState extends State<StatsPage> {
     final years = base.map((r) => r.periodYear).toSet().toList()
       ..sort((a, b) => b.compareTo(a));
 
+    if (_year != null && !years.contains(_year)) {
+      final staleYear = _year;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _year == staleYear) setState(() => _year = null);
+      });
+    }
+
     final inScope = _year == null
         ? base
         : base.where((r) => r.periodYear == _year).toList();
@@ -251,7 +258,18 @@ class _StatsPageState extends State<StatsPage> {
         );
       },
     );
-    if (picked != null) await state.switchEmployer(picked);
+    if (picked != null && picked != selectedId) {
+      await state.switchEmployer(picked);
+      if (!mounted) return;
+      final availableYears =
+          state.scopedRecords.map((record) => record.periodYear).toSet();
+      setState(() {
+        // Keep the current view and year when the new employer has matching
+        // records. If it does not, show all years instead of silently jumping
+        // to a different year or dimension.
+        if (_year != null && !availableYears.contains(_year)) _year = null;
+      });
+    }
   }
 
   Future<void> _pickScope(List<int> years, Map<int, int> netByYear) async {
@@ -303,15 +321,6 @@ class _StatsPageState extends State<StatsPage> {
               _year != null &&
               !scopedYears.contains(_year)) {
             _year = null;
-          }
-          if (dimension == StatsDimension.month &&
-              _year == null &&
-              scopedYears.isNotEmpty) {
-            _year = context
-                .read<AppState>()
-                .scopedRecords
-                .map((record) => record.periodYear)
-                .reduce((a, b) => a > b ? a : b);
           }
         });
       },
@@ -521,7 +530,16 @@ class _StatsPageState extends State<StatsPage> {
                   ? null
                   : () async {
                       await state.switchEmployer(row.key);
-                      if (mounted) setState(() => _dim = StatsDimension.year);
+                      if (!mounted) return;
+                      final years = state.scopedRecords
+                          .map((record) => record.periodYear)
+                          .toSet();
+                      setState(() {
+                        _dim = StatsDimension.year;
+                        if (_year != null && !years.contains(_year)) {
+                          _year = null;
+                        }
+                      });
                     },
               borderRadius: BorderRadius.circular(8),
               child: Padding(

@@ -1,6 +1,7 @@
 package com.xinji.payslip
 
 import android.app.Service
+import android.app.ActivityManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -21,6 +22,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
@@ -46,6 +49,7 @@ class OcrService : Service() {
         const val MSG_RECOGNIZE = 11
         const val MSG_RESULT = 12
         const val MSG_PROGRESS = 13
+        const val MSG_CANCEL = 14
         const val EXTRA_PATHS = "paths"
         const val EXTRA_PAYLOAD = "payload"
 
@@ -58,11 +62,11 @@ class OcrService : Service() {
         private const val MAX_WIDTH = 1600
         private const val TILE_QUALITY = 92
 
-        /** 多图并行上限：中低端机别开太多，3 路够把 3-4 张的等待砍半 */
-        private const val MAX_PARALLEL = 3
+        /** Worker 上限；低内存设备还会在分批提交前降到一路。 */
+        private const val MAX_PARALLEL = 2
     }
 
-    // 固定线程池：并发跑多张图。单张图仍按 tiles 顺序识别，去重逻辑不变。
+    // 最多两张图并行，防止多份 ONNX 模型和长图切片同时挤占内存。
     private val worker = Executors.newFixedThreadPool(MAX_PARALLEL)
 
     // 分发线程：runRecognition 要往 worker 提交任务并等结果，自己不能占 worker
@@ -75,11 +79,14 @@ class OcrService : Service() {
      * 建好后各线程用自己的实例并行识别。
      */
     private val engineInitLock = Any()
+    private val cancellations = ConcurrentHashMap<Int, AtomicBoolean>()
+
+    private class RecognitionCancelledException : RuntimeException("识别已取消")
 
     /**
      * 每个工作线程一份引擎实例。RapidOCR.run() 内部持有可变的 OpenCV Mat /
      * ONNX session，多线程共享一个实例会互相踩状态；ThreadLocal 让每张图用
-     * 自己的引擎。代价是内存里多几份模型（v6_small 不大，3 路可接受）。
+     * 自己的引擎。代价是内存里多份模型，因此并发最多两路。
      */
     private val engineLocal = object : ThreadLocal<RapidOcrEngine>() {
         override fun initialValue(): RapidOcrEngine = synchronized(engineInitLock) {
@@ -100,7 +107,14 @@ class OcrService : Service() {
                 val clean = msg.data?.getBoolean(EXTRA_CLEAN, true) ?: true
                 val reply = msg.replyTo
                 val job = msg.arg1
-                dispatcher.execute { runRecognition(paths, clean, reply, job) }
+                val cancelled = AtomicBoolean(false)
+                cancellations[job] = cancelled
+                dispatcher.execute { runRecognition(paths, clean, reply, job, cancelled) }
+                true
+            }
+
+            MSG_CANCEL -> {
+                cancellations[msg.arg1]?.set(true)
                 true
             }
 
@@ -175,6 +189,7 @@ class OcrService : Service() {
         clean: Boolean,
         reply: Messenger?,
         job: Int,
+        cancelled: AtomicBoolean,
     ) {
         val progress = RecognitionProgress(reply, job, paths.size)
         val payload = try {
@@ -182,38 +197,42 @@ class OcrService : Service() {
             // 自检只跑一次且必须串行（此时还没分发并行任务），先做掉。
             selfTest()
 
-            // 多图并行：每张图一个任务丢线程池。结果按输入下标回填，
-            // 完成顺序不定也不会错位；去重仍在 recognizeImage 内部按图顺序做。
+            // 按设备内存分批提交。结果按输入下标回填，完成顺序不定也不会错位。
             val results = arrayOfNulls<JSONObject>(paths.size)
             val errors = arrayOfNulls<Throwable>(paths.size)
-            val done = CountDownLatch(paths.size)
-            for ((i, path) in paths.withIndex()) {
-                worker.execute {
-                    try {
-                        progress.update("preparing", i)
-                        results[i] = recognizeImage(path, i, clean) { completed, total ->
-                            progress.update("recognizing", i, completed, total)
+            val batchSize = maxParallelForDeviceMemory()
+            for (start in paths.indices step batchSize) {
+                if (cancelled.get()) throw RecognitionCancelledException()
+                val end = minOf(start + batchSize, paths.size)
+                val done = CountDownLatch(end - start)
+                for (i in start until end) {
+                    val path = paths[i]
+                    worker.execute {
+                        try {
+                            if (cancelled.get()) throw RecognitionCancelledException()
+                            progress.update("preparing", i)
+                            results[i] = recognizeImage(path, i, clean, cancelled) { completed, total ->
+                                progress.update("recognizing", i, completed, total)
+                            }
+                            progress.update("imageDone", i)
+                        } catch (t: Throwable) {
+                            errors[i] = t
+                        } finally {
+                            done.countDown()
                         }
-                        progress.update("imageDone", i)
-                    } catch (t: Throwable) {
-                        errors[i] = t
-                    } finally {
-                        done.countDown()
                     }
                 }
+                done.await()
+                errors.firstOrNull { it != null }?.let { throw it }
             }
-            done.await()
-
-            // 按输入顺序收集；任何一张失败就整体报错（和原来串行语义一致）。
-            errors.firstOrNull { it != null }?.let { throw it }
             val images = JSONArray()
             for (r in results) images.put(r)
             JSONObject().put("ok", true).put("images", images).toString()
         } catch (t: Throwable) {
-            trace("识别失败：${t.javaClass.simpleName} ${t.message}")
+            trace("识别失败：${t.javaClass.simpleName}")
             JSONObject()
                 .put("ok", false)
-                .put("error", humanMessage(t))
+                .put("error", if (t is RecognitionCancelledException) "识别已取消" else humanMessage(t))
                 .toString()
         }
 
@@ -224,7 +243,14 @@ class OcrService : Service() {
             reply?.send(msg)
         } catch (t: Throwable) {
             trace("回传结果失败：${t.message}")
+        } finally {
+            cancellations.remove(job)
         }
+    }
+
+    private fun maxParallelForDeviceMemory(): Int {
+        val manager = getSystemService(ActivityManager::class.java) ?: return 1
+        return if (manager.memoryClass <= 256) 1 else MAX_PARALLEL
     }
 
     /**
@@ -255,8 +281,7 @@ class OcrService : Service() {
                 canvas.drawText("薪迹 1234", 14f, 72f, paint)
 
                 val hits = engineLocal.get().recognize(bmp)
-                val text = hits.joinToString("") { it.text }.trim()
-                trace("自检 通过「${text.take(24)}」(${hits.size} 段)")
+                trace("自检通过，识别到 ${hits.size} 段")
                 selfTested = true
             } finally {
                 bmp.recycle()
@@ -268,13 +293,14 @@ class OcrService : Service() {
         path: String,
         index: Int,
         clean: Boolean,
+        cancelled: AtomicBoolean,
         onProgress: (Int, Int) -> Unit,
     ): JSONObject {
         val dir = File(cacheDir, "ocrtiles")
         if (!dir.exists()) dir.mkdirs()
         val tag = "o${System.currentTimeMillis()}_$index"
 
-        trace("图$index 开始分块 ${File(path).name} clean=$clean")
+        trace("图$index 开始分块 [图片名已隐藏] clean=$clean")
         val tiles = SlipImaging.tiles(
             path = path,
             tileHeight = TILE_HEIGHT,
@@ -295,6 +321,7 @@ class OcrService : Service() {
 
         try {
             for ((ti, tile) in tiles.withIndex()) {
+                if (cancelled.get()) throw RecognitionCancelledException()
                 val tilePath = tile["path"] as String
                 val top = (tile["top"] as Number).toInt()
                 val w = (tile["width"] as Number).toInt()

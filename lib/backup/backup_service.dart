@@ -60,6 +60,11 @@ class BackupService {
     'color_up',
     'color_down',
     'theme_seed_index',
+    // 0 means "use the preset". Including the keys in every new backup
+    // prevents a custom color on the destination device from leaking into a
+    // restore where the source device used a preset.
+    'theme_custom_seed',
+    'theme_custom_accent',
     'theme_mode',
     'lock_delay_seconds',
     'floating_lock_size',
@@ -322,19 +327,14 @@ class BackupService {
     final slipDir = Directory(p.join(docsDir.path, 'slips'));
     if (!await slipDir.exists()) await slipDir.create(recursive: true);
 
-    final restamp = DateTime.now().millisecondsSinceEpoch;
+    final restamp = DateTime.now().microsecondsSinceEpoch;
     final pathMap = <String, String>{};
-
-    for (final file in archive.files) {
-      if (!file.isFile) continue;
-      if (!file.name.startsWith('images/')) continue;
-      final imgBytes = _archiveBytes(file.content);
-      final baseName = p.basename(file.name);
-      final newAbs = p.join(slipDir.path, 'r${restamp}_$baseName');
-      await File(newAbs).writeAsBytes(imgBytes);
-      pathMap[file.name] = newAbs;
-      file.clear();
-    }
+    final createdImagePaths = <String>[];
+    final oldImagePaths = (await db.query('pay_image', columns: ['file_path']))
+        .map((row) => row['file_path'] as String?)
+        .whereType<String>()
+        .where((path) => path.isNotEmpty)
+        .toSet();
 
     final records =
         (data['records'] as List?)?.cast<Map<String, dynamic>>() ?? [];
@@ -353,171 +353,200 @@ class BackupService {
     final employers =
         (data['employers'] as List?)?.cast<Map<String, dynamic>>() ?? [];
 
-    await db.transaction((txn) async {
-      // 全量替换：先清空，再按原 id 插回，保证外键关系不变
-      await txn.delete('record_info');
-      await txn.delete('pay_item');
-      await txn.delete('pay_image');
-      await txn.delete('pay_record');
-      await txn.delete('item_template');
-      await txn.delete('employer');
-
-      for (final e in employers) {
-        await txn.insert(
-            'employer',
-            _sanitize(e, const {
-              'id',
-              'name',
-              'start_year',
-              'start_month',
-              'end_year',
-              'end_month',
-              'sort_order',
-              'created_at',
-            }));
+    try {
+      for (final file in archive.files) {
+        if (!file.isFile) continue;
+        if (!file.name.startsWith('images/')) continue;
+        final imgBytes = _archiveBytes(file.content);
+        final baseName = p.basename(file.name);
+        final newAbs = p.join(slipDir.path, 'r${restamp}_$baseName');
+        await File(newAbs).writeAsBytes(imgBytes);
+        createdImagePaths.add(newAbs);
+        pathMap[file.name] = newAbs;
+        file.clear();
       }
 
-      // 老备份没有雇主信息：补一家并把记录全挂上去，
-      // 否则恢复完所有记录都会因为没有 employer_id 而在首页"消失"
-      int? fallbackEmployerId;
-      if (employers.isEmpty) {
-        fallbackEmployerId = await txn.insert('employer', {
-          'name': '我的公司',
-          'sort_order': 0,
-          'created_at': DateTime.now().millisecondsSinceEpoch,
-        });
-      }
-      final employerRows = await txn.query('employer',
-          columns: ['id'], orderBy: 'id ASC', limit: 1);
-      final int? anyEmployerId =
-          employerRows.isEmpty ? null : employerRows.first['id'] as int;
+      await db.transaction((txn) async {
+        // 全量替换：先清空，再按原 id 插回，保证外键关系不变
+        await txn.delete('record_info');
+        await txn.delete('pay_item');
+        await txn.delete('pay_image');
+        await txn.delete('pay_record');
+        await txn.delete('item_template');
+        await txn.delete('employer');
 
-      for (final r in records) {
-        final m = _sanitize(r, const {
-          'id',
-          'employer_id',
-          'period_year',
-          'period_month',
-          'record_type',
-          'record_label',
-          'gross_cents',
-          'deduction_cents',
-          'net_cents',
-          'extra',
-          'created_at',
-          'updated_at',
-          'imported_at',
-          'source',
-        });
-        if (m['employer_id'] == null) {
-          m['employer_id'] = fallbackEmployerId ?? anyEmployerId;
-        }
-        await txn.insert('pay_record', m);
-      }
-
-      for (final it in items) {
-        await txn.insert(
-            'pay_item',
-            _sanitize(it, const {
-              'id',
-              'record_id',
-              'name',
-              'category',
-              'value_type',
-              'amount_cents',
-              'coefficient',
-              'sort_order',
-              'source_image_id',
-            }));
-      }
-
-      for (final im in images) {
-        final rel = im['file_path'] as String? ?? '';
-        final newPath = pathMap[rel] ?? '';
-        final m = _sanitize(im, const {
-          'id',
-          'record_id',
-          'file_path',
-          'sort_order',
-          'ocr_text',
-          'created_at',
-        });
-        m['file_path'] = newPath;
-        await txn.insert('pay_image', m);
-      }
-
-      for (final t in templates) {
-        await txn.insert(
-            'item_template',
-            _sanitize(t, const {
-              'id',
-              'name',
-              'category',
-              'aliases',
-              'value_type',
-              'sort_order',
-              'enabled',
-            }));
-      }
-
-      for (final info in infos) {
-        await txn.insert(
-            'record_info',
-            _sanitize(info, const {
-              'id',
-              'record_id',
-              'name',
-              'value',
-              'sort_order',
-            }));
-      }
-
-      // 发薪模板：只有新备份才带，老备份不覆盖用户现有模板
-      if (salaryTemplates.isNotEmpty) {
-        await txn.delete('template_field');
-        await txn.delete('salary_template');
-        for (final st in salaryTemplates) {
+        for (final e in employers) {
           await txn.insert(
-              'salary_template',
-              _sanitize(st, const {
+              'employer',
+              _sanitize(e, const {
                 'id',
-                'employer_id',
                 'name',
-                'applies_to',
-                'is_active',
+                'start_year',
+                'start_month',
+                'end_year',
+                'end_month',
+                'sort_order',
                 'created_at',
-                'updated_at',
               }));
         }
-        for (final tf in templateFields) {
+
+        // 老备份没有雇主信息：补一家并把记录全挂上去，
+        // 否则恢复完所有记录都会因为没有 employer_id 而在首页"消失"
+        int? fallbackEmployerId;
+        if (employers.isEmpty) {
+          fallbackEmployerId = await txn.insert('employer', {
+            'name': '我的公司',
+            'sort_order': 0,
+            'created_at': DateTime.now().millisecondsSinceEpoch,
+          });
+        }
+        final employerRows = await txn.query('employer',
+            columns: ['id'], orderBy: 'id ASC', limit: 1);
+        final int? anyEmployerId =
+            employerRows.isEmpty ? null : employerRows.first['id'] as int;
+
+        for (final r in records) {
+          final m = _sanitize(r, const {
+            'id',
+            'employer_id',
+            'period_year',
+            'period_month',
+            'record_type',
+            'record_label',
+            'gross_cents',
+            'deduction_cents',
+            'net_cents',
+            'extra',
+            'created_at',
+            'updated_at',
+            'imported_at',
+            'source',
+          });
+          if (m['employer_id'] == null) {
+            m['employer_id'] = fallbackEmployerId ?? anyEmployerId;
+          }
+          await txn.insert('pay_record', m);
+        }
+
+        for (final it in items) {
           await txn.insert(
-              'template_field',
-              _sanitize(tf, const {
+              'pay_item',
+              _sanitize(it, const {
                 'id',
-                'template_id',
+                'record_id',
                 'name',
                 'category',
                 'value_type',
+                'amount_cents',
+                'coefficient',
+                'sort_order',
+                'source_image_id',
+              }));
+        }
+
+        for (final im in images) {
+          final rel = im['file_path'] as String? ?? '';
+          final newPath = pathMap[rel] ?? '';
+          final m = _sanitize(im, const {
+            'id',
+            'record_id',
+            'file_path',
+            'sort_order',
+            'ocr_text',
+            'created_at',
+          });
+          m['file_path'] = newPath;
+          await txn.insert('pay_image', m);
+        }
+
+        for (final t in templates) {
+          await txn.insert(
+              'item_template',
+              _sanitize(t, const {
+                'id',
+                'name',
+                'category',
+                'aliases',
+                'value_type',
+                'sort_order',
+                'enabled',
+              }));
+        }
+
+        for (final info in infos) {
+          await txn.insert(
+              'record_info',
+              _sanitize(info, const {
+                'id',
+                'record_id',
+                'name',
+                'value',
                 'sort_order',
               }));
         }
 
-        // 老备份里的模板：employer_id 为 NULL，或指向已被重建的旧雇主 id
-        // （恢复时 employer 表按备份重建/补了"我的公司"，旧 id 已不存在），
-        // 都要挂到第一家，否则按雇主取模板全部落空，录入页突然不预填。
-        final firstEmp = await txn.query('employer',
-            columns: ['id'], orderBy: 'id ASC', limit: 1);
-        if (firstEmp.isNotEmpty) {
-          final firstId = firstEmp.first['id'];
-          await txn.update(
-            'salary_template',
-            {'employer_id': firstId},
-            where:
-                'employer_id IS NULL OR employer_id NOT IN (SELECT id FROM employer)',
-          );
+        // 发薪模板：只有新备份才带，老备份不覆盖用户现有模板
+        if (salaryTemplates.isNotEmpty) {
+          await txn.delete('template_field');
+          await txn.delete('salary_template');
+          for (final st in salaryTemplates) {
+            await txn.insert(
+                'salary_template',
+                _sanitize(st, const {
+                  'id',
+                  'employer_id',
+                  'name',
+                  'applies_to',
+                  'is_active',
+                  'created_at',
+                  'updated_at',
+                }));
+          }
+          for (final tf in templateFields) {
+            await txn.insert(
+                'template_field',
+                _sanitize(tf, const {
+                  'id',
+                  'template_id',
+                  'name',
+                  'category',
+                  'value_type',
+                  'sort_order',
+                }));
+          }
+
+          // 老备份里的模板：employer_id 为 NULL，或指向已被重建的旧雇主 id
+          // （恢复时 employer 表按备份重建/补了"我的公司"，旧 id 已不存在），
+          // 都要挂到第一家，否则按雇主取模板全部落空，录入页突然不预填。
+          final firstEmp = await txn.query('employer',
+              columns: ['id'], orderBy: 'id ASC', limit: 1);
+          if (firstEmp.isNotEmpty) {
+            final firstId = firstEmp.first['id'];
+            await txn.update(
+              'salary_template',
+              {'employer_id': firstId},
+              where:
+                  'employer_id IS NULL OR employer_id NOT IN (SELECT id FROM employer)',
+            );
+          }
+        }
+      });
+    } catch (_) {
+      // The database transaction rolls back, so remove the staged files too.
+      // Otherwise a failed restore would leave unreferenced salary images in
+      // the private archive directory.
+      for (final path in createdImagePaths) {
+        final file = File(path);
+        if (await file.exists()) {
+          try {
+            await file.delete();
+          } catch (_) {}
         }
       }
-    });
+      rethrow;
+    }
+
+    await _removeSupersededImages(oldImagePaths);
 
     // 恢复用户偏好（老备份没有 prefs 节点，跳过即可）
     await _restorePrefs(data['prefs']);
@@ -541,7 +570,38 @@ class BackupService {
     }
     for (final k in _prefIntKeys) {
       final v = raw[k];
-      if (v is int) await sp.setInt(k, v);
+      if (v is! int) continue;
+      if ((k == 'theme_custom_seed' || k == 'theme_custom_accent') && v == 0) {
+        await sp.remove(k);
+      } else {
+        await sp.setInt(k, v);
+      }
+    }
+  }
+
+  /// Remove only attachments that were referenced by the pre-restore database
+  /// and are no longer referenced after a successful restore. Other files in
+  /// the private directory may be useful imports, so leave them untouched.
+  Future<void> _removeSupersededImages(Set<String> oldImagePaths) async {
+    if (oldImagePaths.isEmpty) return;
+    try {
+      final rows = await db.query('pay_image', columns: ['file_path']);
+      final referenced = rows
+          .map((row) => row['file_path'] as String?)
+          .whereType<String>()
+          .map((path) => p.normalize(path))
+          .toSet();
+      for (final path in oldImagePaths) {
+        final normalized = p.normalize(path);
+        if (referenced.contains(normalized)) continue;
+        final file = File(path);
+        if (!await file.exists()) continue;
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
+    } catch (_) {
+      // Cleanup is best effort and must not make a successful restore fail.
     }
   }
 
@@ -559,48 +619,50 @@ class BackupService {
   // ------------------------------------------------------------ 数据收集
 
   Future<Map<String, dynamic>> _collectData() async {
-    final records = await db.query('pay_record');
-    final items = await db.query('pay_item');
-    final imageRows = await db.query('pay_image');
-    final templates = await db.query('item_template');
+    return db.transaction((txn) async {
+      // Keep every database section in one consistent read snapshot.
+      final records = await txn.query('pay_record');
+      final items = await txn.query('pay_item');
+      final imageRows = await txn.query('pay_image');
+      final templates = await txn.query('item_template');
+      final infos = await txn.query('record_info');
+      final salaryTemplates = await txn.query('salary_template');
+      final templateFields = await txn.query('template_field');
+      final employers = await txn.query('employer');
+      final prefs = await _collectPrefs();
 
-    // v2 新增：信息项 + 发薪模板（都属于用户数据，必须一起备份）
-    final infos = await db.query('record_info');
-    final salaryTemplates = await db.query('salary_template');
-    final templateFields = await db.query('template_field');
-    final employers = await db.query('employer');
+      final images = <Map<String, dynamic>>[];
+      for (final row in imageRows) {
+        final abs = row['file_path'] as String? ?? '';
+        if (abs.isEmpty) continue;
+        final baseName = p.basename(abs);
+        final imageId = row['id'] ?? images.length;
+        final m = Map<String, dynamic>.from(row);
+        m['_abs_path'] = abs;
+        // Include a stable database id so equal source filenames remain unique.
+        m['file_path'] = 'images/i${imageId}_$baseName';
+        images.add(m);
+      }
 
-    // 用户偏好快照（换机恢复后设置原样保留）
-    final prefs = await _collectPrefs();
-
-    final images = <Map<String, dynamic>>[];
-    for (final row in imageRows) {
-      final abs = row['file_path'] as String? ?? '';
-      if (abs.isEmpty) continue;
-      final baseName = p.basename(abs);
-      final m = Map<String, dynamic>.from(row);
-      m['_abs_path'] = abs;
-      // 备份内部统一用相对路径，换手机后绝对路径会变
-      m['file_path'] = 'images/$baseName';
-      images.add(m);
-    }
-
-    return {
-      'app': 'xinji',
-      'version': 4,
-      'exported_at': DateTime.now().toIso8601String(),
-      'records': records.map((e) => Map<String, dynamic>.from(e)).toList(),
-      'items': items.map((e) => Map<String, dynamic>.from(e)).toList(),
-      'images': images,
-      'templates': templates.map((e) => Map<String, dynamic>.from(e)).toList(),
-      'infos': infos.map((e) => Map<String, dynamic>.from(e)).toList(),
-      'salary_templates':
-          salaryTemplates.map((e) => Map<String, dynamic>.from(e)).toList(),
-      'template_fields':
-          templateFields.map((e) => Map<String, dynamic>.from(e)).toList(),
-      'employers': employers.map((e) => Map<String, dynamic>.from(e)).toList(),
-      'prefs': prefs,
-    };
+      return {
+        'app': 'xinji',
+        'version': 4,
+        'exported_at': DateTime.now().toIso8601String(),
+        'records': records.map((e) => Map<String, dynamic>.from(e)).toList(),
+        'items': items.map((e) => Map<String, dynamic>.from(e)).toList(),
+        'images': images,
+        'templates':
+            templates.map((e) => Map<String, dynamic>.from(e)).toList(),
+        'infos': infos.map((e) => Map<String, dynamic>.from(e)).toList(),
+        'salary_templates':
+            salaryTemplates.map((e) => Map<String, dynamic>.from(e)).toList(),
+        'template_fields':
+            templateFields.map((e) => Map<String, dynamic>.from(e)).toList(),
+        'employers':
+            employers.map((e) => Map<String, dynamic>.from(e)).toList(),
+        'prefs': prefs,
+      };
+    });
   }
 
   /// 读取要随备份带走的偏好。没设过的 key 不写，恢复时保持默认值。
@@ -613,7 +675,14 @@ class BackupService {
     }
     for (final k in _prefIntKeys) {
       final v = sp.getInt(k);
-      if (v != null) out[k] = v;
+      if (v != null) {
+        out[k] = v;
+      } else if (k == 'theme_custom_seed' || k == 'theme_custom_accent') {
+        // Explicitly record the absence of a custom color. Otherwise restoring
+        // a preset backup onto a device that had custom colors would retain the
+        // destination's old overrides.
+        out[k] = 0;
+      }
     }
     return out;
   }

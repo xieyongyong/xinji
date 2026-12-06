@@ -99,7 +99,23 @@ List<PayItemDraft> displayItems() => [
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() => SharedPreferences.setMockInitialValues(
+      {'review_swipe_remove_hint_shown': true}));
+
+  testWidgets('首次进入校对页提示左滑项目可移除', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(fixture.app(
+      ReviewPage.fromOutcome(
+          outcome: outcome(items: displayItems()), recordType: kTypeMonthly),
+      state: fixture.MemoryState([]),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('左滑项目可进行移除'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('图片队列将拖动手柄放在缩略图前，移除替换并将添加入口放在列表后', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -187,7 +203,8 @@ void main() {
         kTextSecondary);
 
     final locateButtons = find.byTooltip('定位');
-    expect(locateButtons, findsNWidgets(4));
+    // 只有确实有来源的项目显示定位；没有来源时不渲染灰色禁用按钮。
+    expect(locateButtons, findsNWidgets(2));
     final iconButtons = find.byWidgetPredicate(
       (widget) => widget is IconButton && widget.tooltip == '定位',
     );
@@ -195,10 +212,9 @@ void main() {
         .evaluate()
         .map((element) => (element.widget as IconButton).onPressed != null)
         .toList();
-    expect(enabled.where((isEnabled) => isEnabled), hasLength(2));
+    expect(enabled, everyElement(isTrue));
     expect(find.byTooltip('编辑'), findsNothing);
-    expect(tester.getRect(locateButtons.first).center.dx,
-        lessThan(tester.getRect(find.byTooltip('删除').first).center.dx));
+    expect(find.byTooltip('删除'), findsNothing);
     await tester.tap(find.text('基本工资'));
     await tester.pumpAndSettle();
     expect(find.text('编辑项目'), findsOneWidget);
@@ -250,12 +266,19 @@ void main() {
 
     expect(find.text('工号'), findsOneWidget);
     final locateButtons = find.byTooltip('定位');
-    expect(locateButtons, findsNWidgets(7));
+    expect(locateButtons, findsWidgets);
     expect(find.text('定位'), findsNothing); // 定位统一用图标，不再混用文字按钮。
     for (final locator in locateButtons.evaluate()) {
       expect(tester.getRect(find.byWidget(locator.widget)).right,
           lessThanOrEqualTo(390));
+      expect((locator.widget as Tooltip).message, '定位');
     }
+    expect(
+        find.byWidgetPredicate((widget) =>
+            widget is IconButton &&
+            widget.tooltip == '定位' &&
+            widget.onPressed == null),
+        findsNothing);
     await tester.tap(find.text('张三'));
     await tester.pumpAndSettle();
     expect(find.text('编辑信息项'), findsOneWidget);

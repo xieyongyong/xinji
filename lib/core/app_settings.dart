@@ -61,12 +61,14 @@ class AppSettings extends ChangeNotifier {
       kSeedSchemes[seedIndex.clamp(0, kSeedSchemes.length - 1).toInt()]
           .seed
           .toARGB32());
+
+  /// The accent is always an explicit color. Customizing the salary color does
+  /// not silently derive or replace the bonus color; users can pick both in the
+  /// palette editor.
   Color get themeAccent => Color(customAccentValue ??
-      (customSeedValue == null
-          ? kSeedSchemes[seedIndex.clamp(0, kSeedSchemes.length - 1).toInt()]
-              .accent
-              .toARGB32()
-          : pairedAccent(themeSeed).toARGB32()));
+      kSeedSchemes[seedIndex.clamp(0, kSeedSchemes.length - 1).toInt()]
+          .accent
+          .toARGB32());
 
   /// 深浅模式：0=跟随系统 1=浅色 2=深色
   int themeMode = 0;
@@ -232,9 +234,7 @@ class AppSettings extends ChangeNotifier {
     seedIndex = index;
     final scheme = kSeedSchemes[index];
     customSeedValue = seedArgb == scheme.seed.toARGB32() ? null : seedArgb;
-    final defaultAccent = customSeedValue == null
-        ? scheme.accent.toARGB32()
-        : pairedAccent(Color(customSeedValue!)).toARGB32();
+    final defaultAccent = scheme.accent.toARGB32();
     customAccentValue = accentArgb == defaultAccent ? null : accentArgb;
     upColorValue = upArgb;
     downColorValue = downArgb;

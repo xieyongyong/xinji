@@ -6,12 +6,14 @@ class ImportProgressPanel extends StatelessWidget {
   final String title;
   final String detail;
   final double? progress;
+  final VoidCallback? onCancel;
 
   const ImportProgressPanel({
     super.key,
     required this.title,
     required this.detail,
     this.progress,
+    this.onCancel,
   });
 
   @override
@@ -54,6 +56,14 @@ class ImportProgressPanel extends StatelessWidget {
             Text('全程离线处理，图片不会上传',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11.5, color: kTextHint)),
+            if (onCancel != null) ...[
+              const SizedBox(height: 14),
+              TextButton.icon(
+                onPressed: onCancel,
+                icon: const Icon(Icons.close, size: 16),
+                label: const Text('取消识别'),
+              ),
+            ],
           ],
         ),
       ),

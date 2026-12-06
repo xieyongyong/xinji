@@ -13,10 +13,35 @@ import 'package:path_provider/path_provider.dart';
 /// 局限要说明白：**原生层的崩溃（例如内存不足被系统 kill）拦不住**，
 /// 这里只能抓 Dart 层的异常。
 class CrashLog {
+  static final _fileUri = RegExp(r'file://[^\s"<>]+', caseSensitive: false);
+  static final _windowsPath = RegExp(
+      r'(?<![A-Za-z0-9_])(?:[A-Za-z]:[\\/])(?:[^\\/\s"<>:]+[\\/])*[^\\/\s"<>:]*');
+  static final _unixPath = RegExp(r'(?<![:/])/(?:[^/\s"<>]+/)+[^/\s"<>]*');
+  static final _urlCredentials =
+      RegExp(r'((?:https?|ftp)://)[^/@\s]+:[^/@\s]+@', caseSensitive: false);
+  static final _sensitiveValue = RegExp(
+    r'\b(password|passwd|token|authorization|api[_-]?key|secret)\b(\s*[:=]\s*)("[^"]*"|[^\s&,;]+)',
+    caseSensitive: false,
+  );
+  static final _email = RegExp(r'\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b',
+      caseSensitive: false);
+  static final _phone = RegExp(r'(?<!\d)1[3-9]\d{9}(?!\d)');
+
   static File? _file;
 
   /// 最近一次异常摘要，设置页直接展示
   static String? lastError;
+
+  /// Hide machine-specific paths before persisting or showing diagnostics.
+  static String sanitize(String text) => text
+      .replaceAllMapped(_urlCredentials, (match) => '${match[1]}[认证信息已隐藏]@')
+      .replaceAllMapped(
+          _sensitiveValue, (match) => '${match[1]}${match[2]}[已隐藏]')
+      .replaceAll(_email, '[邮箱已隐藏]')
+      .replaceAll(_phone, '[手机号已隐藏]')
+      .replaceAll(_fileUri, '[本地路径已隐藏]')
+      .replaceAll(_windowsPath, '[本地路径已隐藏]')
+      .replaceAll(_unixPath, '[本地路径已隐藏]');
 
   static Future<void> init() async {
     try {
@@ -28,7 +53,8 @@ class CrashLog {
     }
 
     FlutterError.onError = (details) {
-      _write('FlutterError: ${details.exceptionAsString()}\n${details.stack ?? ''}');
+      _write(
+          'FlutterError: ${details.exceptionAsString()}\n${details.stack ?? ''}');
       FlutterError.presentError(details);
     };
 
@@ -45,12 +71,14 @@ class CrashLog {
   static void note(String text) => _write('[note] $text');
 
   static void _write(String text) {
-    lastError = text;
+    final safeText = sanitize(text);
+    lastError = safeText;
     final f = _file;
     if (f == null) return;
     try {
       final stamp = DateTime.now().toString().substring(0, 19);
-      f.writeAsStringSync('\n===== $stamp =====\n$text\n', mode: FileMode.append, flush: true);
+      f.writeAsStringSync('\n===== $stamp =====\n$safeText\n',
+          mode: FileMode.append, flush: true);
     } catch (_) {
       // 日志写不进去也不能影响主流程
     }
@@ -67,7 +95,7 @@ class CrashLog {
   static Future<String> read() async {
     final f = _file;
     if (f == null || !await f.exists()) return '';
-    return f.readAsString();
+    return sanitize(await f.readAsString());
   }
 
   static Future<void> clear() async {

@@ -9,6 +9,7 @@ import 'package:xinji/backup/backup_service.dart';
 
 class MemoryExecutor implements DatabaseExecutor {
   Map<String, List<Map<String, Object?>>> tables = {};
+  String? failInsertTable;
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final table = invocation.positionalArguments.first as String;
@@ -21,6 +22,9 @@ class MemoryExecutor implements DatabaseExecutor {
     }
     if (invocation.memberName == #update) return Future<int>.value(1);
     if (invocation.memberName == #insert) {
+      if (invocation.positionalArguments.first == failInsertTable) {
+        throw StateError('simulated insert failure');
+      }
       final row =
           Map<String, Object?>.from(invocation.positionalArguments[1] as Map);
       final rows = tables.putIfAbsent(table, () => []);
@@ -44,6 +48,7 @@ class MemoryDatabase extends MemoryExecutor implements Database {
         for (final entry in tables.entries)
           entry.key: [for (final row in entry.value) Map.from(row)]
       };
+    txn.failInsertTable = failInsertTable;
     final result = await action(txn);
     tables = txn.tables;
     transactions++;
@@ -115,6 +120,7 @@ void main() {
       };
     final backup = await BackupService(db)
         .buildFile(encrypted: true, password: 'test-password');
+    expect(db.transactions, 1); // Backup reads use one consistent DB snapshot.
     final target = MemoryDatabase()
       ..tables = {
         'pay_record': [
@@ -161,5 +167,130 @@ void main() {
     await expectLater(BackupService(target).importFromFile(path),
         throwsA(isA<BackupException>()));
     expect(target.transactions, 0);
+  });
+
+  test('同名附件会生成不同内部路径，恢复后只删除旧数据库引用的附件', () async {
+    final first = File('${dir.path}/first/same.jpg')
+      ..createSync(recursive: true);
+    final second = File('${dir.path}/second/same.jpg')
+      ..createSync(recursive: true);
+    await first.writeAsBytes([1, 2, 3]);
+    await second.writeAsBytes([4, 5, 6]);
+    final source = MemoryDatabase()
+      ..tables = {
+        'employer': [
+          {'id': 1, 'name': '源公司'}
+        ],
+        'pay_record': [
+          {
+            'id': 1,
+            'employer_id': 1,
+            'period_year': 2026,
+            'period_month': 12,
+            'record_type': 'monthly',
+            'gross_cents': 0,
+            'deduction_cents': 0,
+            'net_cents': 0,
+          }
+        ],
+        'pay_image': [
+          {'id': 1, 'record_id': 1, 'file_path': first.path, 'sort_order': 0},
+          {'id': 2, 'record_id': 1, 'file_path': second.path, 'sort_order': 1},
+        ],
+      };
+    final backup = await BackupService(source).buildFile(encrypted: false);
+
+    final slipDir = Directory('${dir.path}/slips')..createSync(recursive: true);
+    final old = File('${slipDir.path}/old.jpg')..writeAsBytesSync([9]);
+    final unrelated = File('${slipDir.path}/unlinked.jpg')
+      ..writeAsBytesSync([8]);
+    final target = MemoryDatabase()
+      ..tables = {
+        'pay_image': [
+          {'id': 90, 'record_id': 90, 'file_path': old.path, 'sort_order': 0}
+        ],
+        'pay_record': [
+          {'id': 90}
+        ],
+      };
+
+    await BackupService(target).importFromFile(backup);
+    final restored = target.tables['pay_image']!;
+    expect(restored, hasLength(2));
+    expect(restored.map((row) => row['file_path']).toSet(), hasLength(2));
+    expect(await File(restored[0]['file_path'] as String).readAsBytes(),
+        [1, 2, 3]);
+    expect(await File(restored[1]['file_path'] as String).readAsBytes(),
+        [4, 5, 6]);
+    expect(await old.exists(), isFalse);
+    expect(await unrelated.exists(), isTrue);
+  });
+
+  test('恢复事务失败会删除暂存附件并保留旧数据库与旧附件', () async {
+    final image = File('${dir.path}/image.jpg')..writeAsBytesSync([1, 2, 3]);
+    final source = MemoryDatabase()
+      ..tables = {
+        'employer': [
+          {'id': 1, 'name': '源公司'}
+        ],
+        'pay_record': [
+          {
+            'id': 1,
+            'employer_id': 1,
+            'period_year': 2026,
+            'period_month': 12,
+            'record_type': 'monthly',
+            'gross_cents': 100,
+            'deduction_cents': 0,
+            'net_cents': 100,
+          }
+        ],
+        'pay_item': [
+          {
+            'id': 1,
+            'record_id': 1,
+            'name': '工资',
+            'category': 'income',
+            'value_type': 'amount',
+            'amount_cents': 100,
+          }
+        ],
+        'pay_image': [
+          {'id': 1, 'record_id': 1, 'file_path': image.path, 'sort_order': 0}
+        ],
+      };
+    final backup = await BackupService(source).buildFile(encrypted: false);
+
+    final slipDir = Directory('${dir.path}/slips')..createSync(recursive: true);
+    final old = File('${slipDir.path}/existing.jpg')..writeAsBytesSync([9]);
+    final target = MemoryDatabase()
+      ..failInsertTable = 'pay_item'
+      ..tables = {
+        'pay_record': [
+          {'id': 90}
+        ],
+        'pay_image': [
+          {'id': 90, 'record_id': 90, 'file_path': old.path, 'sort_order': 0}
+        ],
+      };
+
+    await expectLater(BackupService(target).importFromFile(backup),
+        throwsA(isA<BackupException>()));
+    expect(target.tables['pay_record']!.single['id'], 90);
+    expect(target.tables['pay_image']!.single['file_path'], old.path);
+    expect(await old.exists(), isTrue);
+    expect(await slipDir.list().length, 1);
+  });
+
+  test('预设配色备份会清除目标设备遗留的自定义颜色', () async {
+    final source = MemoryDatabase();
+    final backup = await BackupService(source).buildFile(encrypted: false);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('theme_custom_seed', 0xFFFF0088);
+    await prefs.setInt('theme_custom_accent', 0xFF00AABB);
+
+    await BackupService(MemoryDatabase()).importFromFile(backup);
+    expect(prefs.getInt('theme_custom_seed'), isNull);
+    expect(prefs.getInt('theme_custom_accent'), isNull);
   });
 }

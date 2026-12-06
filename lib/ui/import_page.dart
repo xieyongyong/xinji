@@ -10,6 +10,7 @@ import '../data/models.dart';
 import '../ocr/ocr_service.dart';
 import '../ocr/ocr_progress.dart';
 import '../state/app_state.dart';
+import '../ocr/native_ocr.dart' show NativeOcr;
 import 'review_page.dart';
 import 'image_queue_page.dart';
 import 'theme.dart';
@@ -31,6 +32,8 @@ class _ImportPageState extends State<ImportPage> {
   String _busyText = '';
   String _busyDetail = '';
   double? _busyProgress;
+  bool _ocrCanCancel = false;
+  bool _cancelRequested = false;
   final ImagePicker _picker = ImagePicker();
 
   /// 这笔工资属于哪个月：默认当前月，用户可先改好再选图
@@ -146,6 +149,8 @@ class _ImportPageState extends State<ImportPage> {
     if (_busy) return;
     setState(() {
       _busy = true;
+      _cancelRequested = false;
+      _ocrCanCancel = false;
       _busyText = '步骤 1/3 · 保存图片';
       _busyDetail = '正在保存第 1/${files.length} 张';
       _busyProgress = 0;
@@ -182,6 +187,7 @@ class _ImportPageState extends State<ImportPage> {
       _busyText = '步骤 2/3 · 识别文字';
       _busyDetail = '正在启动离线识别服务';
       _busyProgress = null;
+      _ocrCanCancel = true;
     });
 
     RecognizeOutcome? outcome;
@@ -200,9 +206,27 @@ class _ImportPageState extends State<ImportPage> {
     }
 
     if (!mounted) return;
-    setState(() => _busy = false);
+    final wasCancelled = _cancelRequested;
+    setState(() {
+      _busy = false;
+      _ocrCanCancel = false;
+    });
 
     if (outcome == null) {
+      if (wasCancelled) {
+        final saved = await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (_) => ReviewPage.create(
+              year: _year,
+              month: _month,
+              recordType: _recordType,
+              imagePaths: paths,
+            ),
+          ),
+        );
+        if (saved == true && mounted) Navigator.of(context).pop(true);
+        return;
+      }
       final manual = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -251,6 +275,17 @@ class _ImportPageState extends State<ImportPage> {
       ),
     );
     if (saved == true && mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _cancelOcr() async {
+    if (!_ocrCanCancel || _cancelRequested) return;
+    setState(() {
+      _cancelRequested = true;
+      _ocrCanCancel = false;
+      _busyDetail = '正在停止识别…';
+      _busyProgress = null;
+    });
+    await NativeOcr.cancel();
   }
 
   @override
@@ -334,6 +369,7 @@ class _ImportPageState extends State<ImportPage> {
                 title: _busyText,
                 detail: _busyDetail,
                 progress: _busyProgress,
+                onCancel: _ocrCanCancel ? _cancelOcr : null,
               ),
             ),
         ],

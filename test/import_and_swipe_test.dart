@@ -73,6 +73,25 @@ void main() {
         isNull);
   });
 
+  testWidgets('OCR 进行中显示可操作的取消按钮', (tester) async {
+    var cancelled = false;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: ImportProgressPanel(
+            title: '步骤 2/3 · 识别文字',
+            detail: '正在识别',
+            onCancel: () => cancelled = true,
+          ),
+        ),
+      ),
+    ));
+    expect(find.text('取消识别'), findsOneWidget);
+    await tester.tap(find.text('取消识别'));
+    expect(cancelled, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   test('解析并行识别进度，不把未知进度误显示为完成', () {
     final progress = OcrProgress.fromMap({
       'stage': 'recognizing',

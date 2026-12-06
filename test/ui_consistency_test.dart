@@ -73,6 +73,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('切换雇主保留当前维度和有效年份，失效年份回到全部范围', (tester) async {
+    final state = fixture.MemoryState([
+      fixture.pay(2025, 1, 100000),
+      fixture.pay(2024, 1, 200000, employer: 2),
+    ]);
+    await tester.pumpWidget(
+        fixture.app(const StatsPage(initialYear: 2025), state: state));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('项目'));
+    await tester.pumpAndSettle();
+    expect(find.text('2025 年'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('stats-employer-selector')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第二家公司'));
+    await tester.pumpAndSettle();
+
+    final dimensions = tester.widget<SegmentedButton<StatsDimension>>(
+        find.byType(SegmentedButton<StatsDimension>));
+    expect(dimensions.selected, {StatsDimension.item});
+    expect(find.text('全部年份'), findsOneWidget);
+    expect(
+        tester.widget<Text>(find.byKey(const ValueKey('stats-total-net'))).data,
+        displayCents(200000));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('年份选择器在横屏高度不足时可以滚动且不溢出', (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 360));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -95,8 +122,14 @@ void main() {
   test('输入框无主题填充，奖金辅色跟随主色搭配', () {
     final indigoTheme = buildTheme(seedIndex: 0);
     final greenTheme = buildTheme(seedIndex: 1);
-    final indigoPalette = AppPalette(dark: false, seed: kSeedSchemes[0].seed);
-    final greenPalette = AppPalette(dark: false, seed: kSeedSchemes[1].seed);
+    final indigoPalette = AppPalette(
+        dark: false,
+        seed: kSeedSchemes[0].seed,
+        accent: kSeedSchemes[0].accent);
+    final greenPalette = AppPalette(
+        dark: false,
+        seed: kSeedSchemes[1].seed,
+        accent: kSeedSchemes[1].accent);
 
     expect(indigoTheme.inputDecorationTheme.filled, isFalse);
     expect(indigoTheme.inputDecorationTheme.fillColor, Colors.transparent);
@@ -182,17 +215,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('自定义主色持久化并自动配对奖金辅色，切换预设后恢复预设色', () async {
+  test('自定义主色与奖金辅色分别保存，切换预设后恢复预设色', () async {
     final settings = AppSettings();
     const custom = Color(0xFF9D315E);
+    final presetAccent = settings.themeAccent;
     await settings.setCustomSeed(custom.toARGB32());
     expect(settings.themeSeed, custom);
     expect(settings.customSeedValue, custom.toARGB32());
-    expect(appPalette.extra, pairedAccent(custom));
+    expect(settings.themeAccent, presetAccent);
+    expect(appPalette.extra, presetAccent);
+
+    const customAccent = Color(0xFF1685C0);
+    await settings.setCustomAccent(customAccent.toARGB32());
+    expect(settings.themeAccent, customAccent);
+    expect(appPalette.extra, customAccent);
 
     await settings.setSeedIndex(4);
     expect(settings.customSeedValue, isNull);
     expect(settings.themeSeed, kSeedSchemes[4].seed);
+    expect(settings.customAccentValue, isNull);
+    expect(settings.themeAccent, kSeedSchemes[4].accent);
     expect(appPalette.extra, kSeedSchemes[4].accent);
   });
 
@@ -235,8 +277,18 @@ void main() {
         state: fixture.MemoryState(records), scale: 1.4));
     await tester.pumpAndSettle();
 
-    final table = tester.widget<Table>(find.byType(Table).first);
+    final table = tester.widget<Table>(find.ancestor(
+      of: find.text('基准期'),
+      matching: find.byType(Table),
+    ));
     expect(table.children.first.children, hasLength(4));
+    expect(find.byType(InfoHint), findsOneWidget);
+    final headers = tester.widgetList<Text>(find.text('基准期'));
+    expect(headers.any((header) => header.style?.fontWeight == FontWeight.w700),
+        isTrue);
+    await tester.tap(find.byType(InfoHint));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('扣款增加代表'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -256,6 +308,16 @@ void main() {
     await tester.pumpWidget(fixture.app(const DetailPage(recordId: 1),
         state: fixture.MemoryState([record])));
     await tester.pumpAndSettle();
+    final employer = tester.widget<Text>(find.text('当前雇主名称很长时也应该正常显示'));
+    expect(employer.style!.fontSize, 15);
+    expect(employer.style!.fontWeight, FontWeight.w700);
+    expect(find.text('合计'), findsNWidgets(2));
+    expect(find.text('收入明细合计'), findsNothing);
+    expect(
+        tester.getRect(find.byKey(const ValueKey('detail-net-label'))).bottom,
+        lessThan(tester
+            .getRect(find.byKey(const ValueKey('detail-net-value')))
+            .top));
     expect(find.text('¥1,100.00'), findsWidgets);
     expect(find.text('¥100.00'), findsWidgets);
     expect(find.text('+¥1,100.00'), findsNothing);
