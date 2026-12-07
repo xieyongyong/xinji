@@ -76,18 +76,12 @@ jobs:
         shell: bash
         run: |
           set +e
-          flutter test --reporter expanded 2>&1 | tee /tmp/test.log
+          # github reporter 会把失败用例和错误信息直接写成 Actions 注解，
+          # 不用登录也能在页面上看到具体断言/异常。
+          flutter test --reporter github 2>&1 | tee /tmp/test.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
-            # 只取第一处失败段落（用例名 + Expected/Actual），注解条数有限，
-            # 只输出 6 行，保证关键信息不被页面截断。
-            line=$(grep -n -m1 -E '\[E\]| [0-9]+ -[0-9]+:' /tmp/test.log | cut -d: -f1)
-            if [ -n "$line" ]; then
-              sed -n "${line},$((line + 5))p" /tmp/test.log \
-                | while IFS= read -r l; do echo "::error ::$l"; done
-            else
-              tail -20 /tmp/test.log | while IFS= read -r l; do echo "::error ::$l"; done
-            fi
+            tail -25 /tmp/test.log | while IFS= read -r l; do echo "::error ::$l"; done
           fi
           exit "$rc"
 
