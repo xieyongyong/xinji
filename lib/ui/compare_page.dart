@@ -125,7 +125,7 @@ class _ComparePageState extends State<ComparePage> {
               ),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
         children: [
           _modeSwitch(),
           const SizedBox(height: 16),
@@ -178,6 +178,26 @@ class _ComparePageState extends State<ComparePage> {
     return keys.last;
   }
 
+  /// 两种模式共用的交换按钮。
+  ///
+  /// 之前月度用 38×38 填充按钮 + icon 19，奖金用裸 IconButton + icon 24，
+  /// 视觉、尺寸、偏移全都不同，切换时像换了个页面。这里统一成 40×40、
+  /// icon 20，并用固定上偏移对齐到「选择框」那一行的垂直中心。
+  Widget _swapButton(VoidCallback onTap) => SizedBox(
+        width: 40,
+        height: 40,
+        child: IconButton.filledTonal(
+          tooltip: '交换两期',
+          style: IconButton.styleFrom(
+            backgroundColor: kSurfaceAlt,
+            foregroundColor: kTextBody,
+            padding: EdgeInsets.zero,
+          ),
+          icon: const Icon(Icons.swap_horiz, size: 20),
+          onPressed: onTap,
+        ),
+      );
+
   Widget _pickerRow(List<MonthSummary> periods, int aKey, int bKey) {
     return Row(
       children: [
@@ -186,23 +206,11 @@ class _ComparePageState extends State<ComparePage> {
               '基准期', aKey, bKey, periods, (v) => setState(() => _keyA = v)),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(6, 18, 6, 0),
-          child: SizedBox(
-            width: 38,
-            height: 38,
-            child: IconButton.filledTonal(
-                tooltip: '交换两期',
-                style: IconButton.styleFrom(
-                  backgroundColor: kSurfaceAlt,
-                  foregroundColor: kTextBody,
-                  padding: EdgeInsets.zero,
-                ),
-                icon: const Icon(Icons.swap_horiz, size: 19),
-                onPressed: () => setState(() {
-                      _keyA = bKey;
-                      _keyB = aKey;
-                    })),
-          ),
+          padding: const EdgeInsets.fromLTRB(8, 19, 8, 0),
+          child: _swapButton(() => setState(() {
+                _keyA = bKey;
+                _keyB = aKey;
+              })),
         ),
         Expanded(
           child: _periodField(
@@ -452,21 +460,43 @@ class _ComparePageState extends State<ComparePage> {
   }
 
   Widget _comparisonTable(List<(String, int, int)> rows) {
-    Widget cell(String text,
-            {TextAlign align = TextAlign.right, TextStyle? style}) =>
+    // 表头和数据必须共用同一套水平内边距（4），否则金额列右边缘会差几像素，
+    // 看起来"表头没对齐"。表头也不再套色块胶囊，改成小字号 + 一条细线，
+    // 和正文同一结构，视觉更干净。
+    Widget headerCell(String text,
+            {bool first = false, bool difference = false}) =>
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
+          padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
           child: Text(
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            textAlign: align,
-            style: style,
+            textAlign: first ? TextAlign.left : TextAlign.right,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: difference ? kSeed : kTextSecondary,
+            ),
+          ),
+        );
+
+    Widget labelCell(String text, {required bool emphasized}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.left,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: emphasized ? kTextPrimary : kTextBody,
+              fontWeight: emphasized ? FontWeight.w700 : FontWeight.w600,
+            ),
           ),
         );
 
     Widget amountCell(String text, TextStyle style) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
           child: Align(
             alignment: Alignment.centerRight,
             child: FittedBox(
@@ -477,31 +507,9 @@ class _ComparePageState extends State<ComparePage> {
           ),
         );
 
-    Widget headerCell(String text,
-            {bool first = false, bool difference = false}) =>
-        Container(
-          margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-          decoration: BoxDecoration(
-            color: difference ? kSeed.withValues(alpha: .10) : kSurfaceAlt,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: first ? TextAlign.left : TextAlign.right,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: difference ? kSeed : kTextPrimary,
-            ),
-          ),
-        );
-
     return Table(
       columnWidths: const {
-        0: FixedColumnWidth(50),
+        0: FixedColumnWidth(56),
         1: FlexColumnWidth(1),
         2: FlexColumnWidth(1),
         3: FlexColumnWidth(1),
@@ -522,25 +530,21 @@ class _ComparePageState extends State<ComparePage> {
         for (final (label, before, after) in rows)
           TableRow(
             children: [
-              cell(label,
-                  align: TextAlign.left,
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      color: label == '实发' ? kTextPrimary : kTextBody,
-                      fontWeight:
-                          label == '实发' ? FontWeight.w700 : FontWeight.w600)),
+              labelCell(label, emphasized: label == '实发'),
               amountCell(
                 displayCents(before),
                 moneyStyle(
                     size: label == '实发' ? 13 : 12,
-                    weight: label == '实发' ? FontWeight.w700 : FontWeight.w500,
+                    weight:
+                        label == '实发' ? FontWeight.w700 : FontWeight.w500,
                     color: label == '实发' ? kSeed : kTextPrimary),
               ),
               amountCell(
                 displayCents(after),
                 moneyStyle(
                     size: label == '实发' ? 13 : 12,
-                    weight: label == '实发' ? FontWeight.w700 : FontWeight.w500,
+                    weight:
+                        label == '实发' ? FontWeight.w700 : FontWeight.w500,
                     color: label == '实发' ? kSeed : kTextPrimary),
               ),
               amountCell(
@@ -753,11 +757,6 @@ class _ComparePageState extends State<ComparePage> {
               Text('$totalChanged 项变化',
                   style: TextStyle(fontSize: 11.5, color: kTextSecondary)),
             ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '系数不是钱，但它决定了绩效工资按几倍发',
-            style: TextStyle(fontSize: 11, color: kTextHint),
           ),
           const SizedBox(height: 8),
           if (changedCoef.isEmpty && changedDerived.isEmpty)
@@ -1009,14 +1008,11 @@ class _ComparePageState extends State<ComparePage> {
                   child: _extraField('基准期', a, extras, bId,
                       (v) => setState(() => _extraIdA = v))),
               Padding(
-                padding: const EdgeInsets.fromLTRB(10, 16, 10, 0),
-                child: IconButton(
-                    tooltip: '交换两期',
-                    icon: const Icon(Icons.swap_horiz),
-                    onPressed: () => setState(() {
-                          _extraIdA = bId;
-                          _extraIdB = aId;
-                        })),
+                padding: const EdgeInsets.fromLTRB(8, 19, 8, 0),
+                child: _swapButton(() => setState(() {
+                      _extraIdA = bId;
+                      _extraIdB = aId;
+                    })),
               ),
               Expanded(
                   child: _extraField('对比期', b, extras, aId,
@@ -1140,6 +1136,14 @@ class _ComparePageState extends State<ComparePage> {
             ),
           ),
         ),
+        // 与月度模式的金额行保持一致，两个模式的 picker 高度相同，
+        // 否则来回切模式时整页会上下跳。
+        const SizedBox(height: 6),
+        FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(displayCents(current.netCents),
+                style: moneyStyle(size: 18))),
       ],
     );
   }

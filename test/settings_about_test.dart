@@ -63,22 +63,22 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('主题调色盘'), findsOneWidget);
-    expect(find.text('常用配色'), findsOneWidget);
+    expect(find.text('配色方案'), findsOneWidget);
     expect(find.text('靛蓝'), findsWidgets);
     expect(find.text('墨绿'), findsWidgets);
     expect(find.text('暖橙'), findsWidgets);
     expect(find.text('玫红'), findsWidgets);
     expect(find.byType(HsvPalettePicker), findsOneWidget);
     expect(find.byType(Slider), findsNothing);
-    await tester.tap(find.widgetWithText(ChoiceChip, '奖金辅色'));
+    await tester.tap(find.text('辅色'));
     await tester.pumpAndSettle();
     expect(tester.widget<HsvPalettePicker>(find.byType(HsvPalettePicker)).color,
         settings.themeAccent);
-    await tester.tap(find.widgetWithText(ChoiceChip, '上涨'));
+    await tester.tap(find.text('上涨'));
     await tester.pumpAndSettle();
     expect(tester.widget<HsvPalettePicker>(find.byType(HsvPalettePicker)).color,
         settings.upColor);
-    await tester.tap(find.widgetWithText(ChoiceChip, '下跌'));
+    await tester.tap(find.text('下跌'));
     await tester.pumpAndSettle();
     expect(tester.widget<HsvPalettePicker>(find.byType(HsvPalettePicker)).color,
         settings.downColor);

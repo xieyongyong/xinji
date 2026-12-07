@@ -24,6 +24,7 @@ class _MonthlyBreakdownState extends State<MonthlyBreakdown> {
           : r.netCents;
   int _sum(List<PayRecord> rs, int Function(PayRecord) f) =>
       rs.fold(0, (s, r) => s + f(r));
+
   @override
   Widget build(BuildContext context) {
     final years = widget.records.map((r) => r.periodYear).toSet().toList()
@@ -42,114 +43,76 @@ class _MonthlyBreakdownState extends State<MonthlyBreakdown> {
     final extras = widget.records
         .where((r) => !r.isMonthly && r.periodYear == year)
         .toList();
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('$year 年 · 月度工资',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-      const SizedBox(height: 12),
-      SegmentedButton<String>(
-          showSelectedIcon: false,
-          style: themedSegmentedButtonStyle(context),
-          segments: [
-            for (final s in ['实发', '应发', '扣款'])
-              ButtonSegment(value: s, label: Text(s))
-          ],
-          selected: {_metric},
-          onSelectionChanged: (s) => setState(() => _metric = s.first)),
-      if (count >= 3) ...[
-        const SizedBox(height: 14),
-        Text('月度趋势 · 点击或拖动查看金额', style: TextStyle(color: kTextSecondary)),
-        LayoutBuilder(
-            builder: (_, c) => GestureDetector(
-                onTapDown: (d) => setState(() => _selected =
-                    (d.localPosition.dx / c.maxWidth * 12).floor().clamp(0, 11) +
-                        1),
-                onHorizontalDragUpdate: (d) => setState(() => _selected =
-                    (d.localPosition.dx / c.maxWidth * 12).floor().clamp(0, 11) +
-                        1),
-                child: SizedBox(
-                    height: 110,
-                    width: double.infinity,
-                    child:
-                        CustomPaint(painter: _Trend(values, months.map((m) => m.isNotEmpty).toList(), kSeed, _selected, kMaskAmounts))))),
-        if (_selected != null)
-          Padding(
-              padding: const EdgeInsets.all(10),
-              child: Text(months[_selected! - 1].isEmpty
-                  ? '$_selected 月未录入'
-                  : '$_selected 月 · 应发 ${displayCents(_sum(months[_selected! - 1], (r) => r.grossCents))}\n扣款 ${displayCents(_sum(months[_selected! - 1], (r) => r.deductionCents))} · 实发 ${displayCents(_sum(months[_selected! - 1], (r) => r.netCents))}\n${_selected! > 1 && months[_selected! - 2].isNotEmpty ? '较上月 ${displayCents(values[_selected! - 1] - values[_selected! - 2], withSign: true)}' : '上月未录入，暂无环比'}')),
-      ] else
-        Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text('有记录月份不足 3 个，先查看下方金额与横条。',
-                style: TextStyle(color: kTextSecondary))),
-      for (var m = 1; m <= 12; m++)
-        Card(
-            color: _selected == m ? kSurfaceAlt : kSurface,
-            child: months[m - 1].isEmpty
-                ? ListTile(title: Text('$m 月'), trailing: const Text('未录入 · —'))
-                : ExpansionTile(
-                    key: ValueKey('$year-$m-$_metric'),
-                    title: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        spacing: 8,
-                        children: [
-                          Text('$m 月',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w600)),
-                          Text('$_metric ${displayCents(values[m - 1])}',
-                              style: moneyStyle(size: 17))
-                        ]),
-                    subtitle: Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SignedAmountBar(
-                                  value: values[m - 1],
-                                  maximum: largest,
-                                  hasNegative: values.any((v) => v < 0)),
-                              const SizedBox(height: 8),
-                              Text(
-                                  '应发 ${displayCents(_sum(months[m - 1], (r) => r.grossCents))}\n扣款 ${displayCents(_sum(months[m - 1], (r) => r.deductionCents))} · 实发 ${displayCents(_sum(months[m - 1], (r) => r.netCents))}',
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      height: 1.5,
-                                      color: kTextSecondary))
-                            ])),
-                    children: [
-                      for (final r in months[m - 1])
-                        Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Column(children: [
-                              ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(r.displayTitle),
-                                  subtitle: const Text('查看记录详情'),
-                                  trailing: const Icon(Icons.chevron_right),
-                                  onTap: () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                          builder: (_) =>
-                                              DetailPage(recordId: r.id!)))),
-                              for (final i
-                                  in r.items.where((i) => i.countsInTotal))
-                                ListTile(
-                                    dense: true,
-                                    title: Text(i.name),
-                                    trailing: Text(
-                                        displayCents(
-                                            i.isDeduction
-                                                ? -i.amountCents
-                                                : i.amountCents,
-                                            withSign: i.amountCents != 0),
-                                        style: TextStyle(
-                                            color: i.isIncome
-                                                ? kIncomeFg
-                                                : kDeductionFg)))
-                            ]))
-                    ],
-                  )),
+      // 趋势、指标切换和选中信息收进同一张卡，与年度/项目维度的卡片同壳。
+      Container(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+        decoration: cardDecoration(),
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                _colorBar(kSeed),
+                const SizedBox(width: 8),
+                Text('$year 年 · 月度工资',
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w600)),
+                const Spacer(),
+              ]),
+              const SizedBox(height: 10),
+              SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  style: themedSegmentedButtonStyle(context),
+                  segments: [
+                    for (final s in ['实发', '应发', '扣款'])
+                      ButtonSegment(value: s, label: Text(s))
+                  ],
+                  selected: {_metric},
+                  onSelectionChanged: (s) => setState(() {
+                        _metric = s.first;
+                      })),
+              if (count >= 3) ...[
+                const SizedBox(height: 12),
+                Text('月度趋势 · 点按查看，再点一次取消',
+                    style: TextStyle(fontSize: 11.5, color: kTextHint)),
+                const SizedBox(height: 2),
+                LayoutBuilder(
+                    builder: (_, c) => GestureDetector(
+                        onTapDown: (d) => _toggleMonth(
+                            _monthAt(d.localPosition.dx, c.maxWidth),
+                            toggle: true),
+                        onHorizontalDragUpdate: (d) => _toggleMonth(
+                            _monthAt(d.localPosition.dx, c.maxWidth),
+                            toggle: false),
+                        child: SizedBox(
+                            height: 110,
+                            width: double.infinity,
+                            child: CustomPaint(
+                                painter: _Trend(
+                                    values,
+                                    months.map((m) => m.isNotEmpty).toList(),
+                                    kSeed,
+                                    _selected,
+                                    kMaskAmounts))))),
+                if (_selected != null) _selectedInfo(months, values),
+              ] else ...[
+                const SizedBox(height: 10),
+                Text('有记录月份不足 3 个，先查看下方金额与横条。',
+                    style: TextStyle(fontSize: 11.5, color: kTextHint)),
+              ],
+            ]),
+      ),
       const SizedBox(height: 14),
+      for (var m = 1; m <= 12; m++)
+        _monthCard(
+            year: year,
+            month: m,
+            records: months[m - 1],
+            value: values[m - 1],
+            largest: largest,
+            hasNegative: values.any((v) => v < 0)),
+      if (extras.isNotEmpty) const SizedBox(height: 6),
       for (final r in extras)
         ListTile(
             title: Text(r.displayTitle),
@@ -167,6 +130,238 @@ class _MonthlyBreakdownState extends State<MonthlyBreakdown> {
             onAverageChanged: (v) => setState(() => _average = v)),
     ]);
   }
+
+  int _monthAt(double dx, double width) =>
+      (dx / width * 12).floor().clamp(0, 11) + 1;
+
+  /// [toggle] 为 true 时，再点同一月份会取消选中。
+  void _toggleMonth(int month, {required bool toggle}) {
+    setState(() {
+      if (toggle && _selected == month) {
+        _selected = null;
+      } else {
+        _selected = month;
+      }
+    });
+  }
+
+  /// 趋势下方的选中信息：主题色浅底小卡，金额用等宽数字，环比走涨跌色。
+  Widget _selectedInfo(List<List<PayRecord>> months, List<int> values) {
+    final index = _selected!;
+    final list = months[index - 1];
+    final empty = list.isEmpty;
+    final hasPrev = index > 1 && months[index - 2].isNotEmpty;
+    final diff = hasPrev ? values[index - 1] - values[index - 2] : null;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: kSeed.withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: kSeed.withValues(alpha: .22)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text('$index 月',
+              style: TextStyle(
+                  fontSize: 12.5, fontWeight: FontWeight.w600, color: kSeed)),
+          const Spacer(),
+          Text('再点一次取消',
+              style: TextStyle(fontSize: 10, color: kTextHint)),
+        ]),
+        const SizedBox(height: 6),
+        if (empty)
+          Text('本月未录入',
+              style: TextStyle(fontSize: 12, color: kTextHint))
+        else ...[
+          Text(
+            '应发 ${displayCents(_sum(list, (r) => r.grossCents))}'
+            ' · 扣款 ${displayCents(_sum(list, (r) => r.deductionCents))}',
+            style: TextStyle(fontSize: 11.5, color: kTextBody),
+          ),
+          const SizedBox(height: 4),
+          Row(children: [
+            Text('实发 ', style: TextStyle(fontSize: 11.5, color: kTextBody)),
+            Text(displayCents(_sum(list, (r) => r.netCents)),
+                style: moneyStyle(size: 15, color: kSeed)),
+            const Spacer(),
+            if (diff != null)
+              Text('较上月 ${displayCents(diff, withSign: true)}',
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: diff == 0
+                          ? kTextHint
+                          : (diff > 0 ? kIncomeFg : kDeductionFg))),
+          ]),
+        ],
+      ]),
+    );
+  }
+
+  // ------------------------------------------------------------ 月份卡
+
+  /// 每个月一张卡。选中时用主题色浅底 + 描边，比原来的灰底明显。
+  Widget _monthCard({
+    required int year,
+    required int month,
+    required List<PayRecord> records,
+    required int value,
+    required int largest,
+    required bool hasNegative,
+  }) {
+    final selected = _selected == month;
+    final empty = records.isEmpty;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: selected ? kSeed.withValues(alpha: .08) : kSurface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+            color: selected ? kSeed : kBorder, width: selected ? 1.3 : 1),
+      ),
+      child: empty
+          ? Material(
+              color: Colors.transparent,
+              child: ListTile(
+                title: Row(children: [
+                  Text('$month 月',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const Spacer(),
+                  Text('未录入 · —',
+                      style: TextStyle(fontSize: 12.5, color: kTextHint)),
+                ]),
+              ),
+            )
+          : _monthTile(
+              year: year,
+              month: month,
+              records: records,
+              value: value,
+              largest: largest,
+              hasNegative: hasNegative,
+              selected: selected,
+            ),
+    );
+  }
+
+  Widget _monthTile({
+    required int year,
+    required int month,
+    required List<PayRecord> records,
+    required int value,
+    required int largest,
+    required bool hasNegative,
+    required bool selected,
+  }) {
+    // 全局 dividerTheme 会给展开态画上下横线，这里显式关掉；
+    // shape/collapsedShape 同时设为无边框，避免 M3 默认描边。
+    return Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        key: ValueKey('$year-$month-$_metric'),
+        shape: const Border(),
+        collapsedShape: const Border(),
+        backgroundColor: Colors.transparent,
+        collapsedBackgroundColor: Colors.transparent,
+        tilePadding: const EdgeInsets.only(left: 14, right: 8),
+        childrenPadding: const EdgeInsets.only(bottom: 4),
+        title: Row(children: [
+          Text('$month 月',
+              style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: selected ? kSeed : kTextPrimary)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Text('$_metric ${displayCents(value)}',
+                  style: moneyStyle(
+                      size: 16, color: selected ? kSeed : kTextPrimary)),
+            ),
+          ),
+          const SizedBox(width: 4),
+          _detailButton(records.first),
+        ]),
+        subtitle: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SignedAmountBar(
+                      value: value, maximum: largest, hasNegative: hasNegative),
+                  const SizedBox(height: 8),
+                  Text(
+                      '应发 ${displayCents(_sum(records, (r) => r.grossCents))}\n'
+                      '扣款 ${displayCents(_sum(records, (r) => r.deductionCents))}'
+                      ' · 实发 ${displayCents(_sum(records, (r) => r.netCents))}',
+                      style: TextStyle(
+                          fontSize: 12,
+                          height: 1.5,
+                          color: kTextSecondary))
+                ])),
+        children: [
+          for (final r in records)
+            Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // 同月多笔时靠这条标题区分；详情入口已经在折叠态的右侧按钮。
+                      Text(r.displayTitle,
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: kTextSecondary)),
+                      for (final i in r.items.where((i) => i.countsInTotal))
+                        ListTile(
+                            dense: true,
+                            title: Text(i.name),
+                            trailing: Text(
+                                displayCents(
+                                    i.isDeduction
+                                        ? -i.amountCents
+                                        : i.amountCents,
+                                    withSign: i.amountCents != 0),
+                                style: TextStyle(
+                                    color:
+                                        i.isIncome ? kIncomeFg : kDeductionFg)))
+                    ]))
+        ],
+      ),
+    );
+  }
+
+  /// "详情"小按钮：浅主题色底、与卡片同圆角，折叠状态直接进记录详情。
+  Widget _detailButton(PayRecord record) => Material(
+        color: kSeed.withValues(alpha: .10),
+        borderRadius: BorderRadius.circular(9),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(9),
+          onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => DetailPage(recordId: record.id!))),
+          child: Tooltip(
+            message: '查看记录详情',
+            child: SizedBox(
+              width: 30,
+              height: 30,
+              child: Icon(Icons.chevron_right_rounded,
+                  size: 18, color: kSeed),
+            ),
+          ),
+        ),
+      );
+
+  Widget _colorBar(Color color) => Container(
+        width: 3,
+        height: 14,
+        decoration: BoxDecoration(
+            color: color, borderRadius: BorderRadius.circular(2)),
+      );
 }
 
 class _Trend extends CustomPainter {

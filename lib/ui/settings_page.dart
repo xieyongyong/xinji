@@ -32,8 +32,8 @@ enum _PaletteRole { primary, accent, up, down }
 
 extension on _PaletteRole {
   String get label => switch (this) {
-        _PaletteRole.primary => '工资主色',
-        _PaletteRole.accent => '奖金辅色',
+        _PaletteRole.primary => '主色',
+        _PaletteRole.accent => '辅色',
         _PaletteRole.up => '上涨',
         _PaletteRole.down => '下跌',
       };
@@ -1003,6 +1003,63 @@ class _SettingsPageState extends State<SettingsPage> {
               .padLeft(8, '0')
               .substring(2)
               .toUpperCase();
+
+          // 每一段的标题统一字号/字重/颜色，避免对话框里层级混乱。
+          Widget sectionTitle(String text) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(text,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: kTextSecondary)),
+              );
+
+          // 角色卡等宽两列，带色点和选中态，替代原来宽度不一的 ChoiceChip。
+          Widget roleTile(_PaletteRole item) {
+            final active = role == item;
+            return InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => setDialogState(() {
+                role = item;
+                pickerColor = HSVColor.fromColor(valueFor(item));
+              }),
+              child: Container(
+                height: 42,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: active ? kSeed.withValues(alpha: .10) : kSurfaceAlt,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                      color: active ? kSeed : kDivider,
+                      width: active ? 1.5 : 1),
+                ),
+                child: Row(children: [
+                  Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: valueFor(item),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.2),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight:
+                                active ? FontWeight.w600 : FontWeight.normal,
+                            color: active ? kSeed : kTextBody)),
+                  ),
+                  if (active) Icon(Icons.check, size: 15, color: kSeed),
+                ]),
+              ),
+            );
+          }
+
           return AlertDialog(
             title: const Text('主题调色盘'),
             content: SizedBox(
@@ -1012,73 +1069,92 @@ class _SettingsPageState extends State<SettingsPage> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('选择一套完整配色，或拖动色环和色板分别自定义主辅色与涨跌色。',
+                    Text('选一套完整方案，或点按色环、色板分别调整主辅色与涨跌色。',
                         style: TextStyle(
-                            fontSize: 13, height: 1.55, color: kTextBody)),
-                    const SizedBox(height: 14),
-                    Text('常用配色',
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: kTextSecondary)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final index in kVisibleSeedSchemeIndices)
-                          _palettePresetCard(
-                            scheme: kSeedSchemes[index],
-                            selected: presetIndex == index &&
-                                primary == kSeedSchemes[index].seed &&
-                                accent == kSeedSchemes[index].accent,
+                            fontSize: 12.5, height: 1.5, color: kTextBody)),
+                    const SizedBox(height: 16),
+                    sectionTitle('配色方案'),
+                    Row(children: [
+                      for (var i = 0;
+                          i < kVisibleSeedSchemeIndices.length;
+                          i++) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        Expanded(
+                          child: _palettePresetCard(
+                            scheme: kSeedSchemes[kVisibleSeedSchemeIndices[i]],
+                            selected: presetIndex ==
+                                    kVisibleSeedSchemeIndices[i] &&
+                                primary ==
+                                    kSeedSchemes[kVisibleSeedSchemeIndices[i]]
+                                        .seed &&
+                                accent ==
+                                    kSeedSchemes[kVisibleSeedSchemeIndices[i]]
+                                        .accent,
                             onTap: () => setDialogState(() {
-                              presetIndex = index;
-                              primary = kSeedSchemes[index].seed;
-                              accent = kSeedSchemes[index].accent;
+                              presetIndex = kVisibleSeedSchemeIndices[i];
+                              primary = kSeedSchemes[kVisibleSeedSchemeIndices[i]]
+                                  .seed;
+                              accent = kSeedSchemes[kVisibleSeedSchemeIndices[i]]
+                                  .accent;
                               up = const Color(0xFFC62828);
                               down = const Color(0xFF2E7D32);
                               role = _PaletteRole.primary;
                               pickerColor = HSVColor.fromColor(primary);
                             }),
                           ),
+                        ),
                       ],
-                    ),
+                    ]),
                     const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final item in _PaletteRole.values)
-                          ChoiceChip(
-                            label: Text(item.label),
-                            selected: role == item,
-                            avatar: CircleAvatar(
-                                radius: 6, backgroundColor: valueFor(item)),
-                            onSelected: (_) => setDialogState(() {
-                              role = item;
-                              pickerColor = HSVColor.fromColor(valueFor(item));
-                            }),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
+                    sectionTitle('调整颜色'),
+                    LayoutBuilder(builder: (ctx, constraints) {
+                      const gap = 8.0;
+                      final w = (constraints.maxWidth - gap) / 2;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: [
+                          for (final item in _PaletteRole.values)
+                            SizedBox(width: w, child: roleTile(item)),
+                        ],
+                      );
+                    }),
+                    const SizedBox(height: 16),
+                    sectionTitle('自定义'),
                     Center(
                       child: HsvPalettePicker(
                         color: pickerColor.toColor(),
-                        size: 228,
+                        size: 220,
                         onChanged: (color) => setDialogState(() {
                           setValue(role, color);
                           presetIndex = settings.seedIndex;
                         }),
                       ),
                     ),
+                    const SizedBox(height: 8),
                     Center(
-                      child: Text('${role.label}  #$hex',
-                          style:
-                              TextStyle(fontSize: 11.5, color: kTextSecondary)),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: kSurfaceAlt,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: kDivider),
+                        ),
+                        child: Text('${role.label}  #$hex',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                letterSpacing: .6,
+                                color: kTextSecondary)),
+                      ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 6),
+                    Center(
+                      child: Text('点按选色，左右拖动连续微调',
+                          style: TextStyle(fontSize: 10.5, color: kTextHint)),
+                    ),
+                    const SizedBox(height: 16),
+                    sectionTitle('效果预览'),
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -1089,19 +1165,6 @@ class _SettingsPageState extends State<SettingsPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(children: [
-                            Expanded(
-                              child: Text('效果预览',
-                                  style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: kTextSecondary)),
-                            ),
-                            Text('工资   奖金',
-                                style:
-                                    TextStyle(fontSize: 10, color: kTextHint)),
-                          ]),
-                          const SizedBox(height: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 10),
@@ -1172,52 +1235,64 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// 单套配色预览卡：左半是主色/辅色，右半是涨/跌色。
+  ///
+  /// 注意两个 Column 必须 `crossAxisAlignment: stretch`：
+  /// [ColoredBox] 没有 child，在 Column 默认的居中松约束下宽度会算成 0，
+  /// 整块色条就变成空白、只剩方案名——之前"看不到配色"就是这个原因。
   Widget _palettePresetCard({
     required SeedScheme scheme,
     required bool selected,
     required VoidCallback onTap,
   }) =>
       InkWell(
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Container(
-          width: 72,
           padding: const EdgeInsets.all(5),
           decoration: BoxDecoration(
             color: selected ? scheme.seed.withValues(alpha: .08) : kSurface,
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
                 color: selected ? scheme.seed : kDivider,
                 width: selected ? 1.5 : 1),
           ),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             SizedBox(
-              height: 34,
+              height: 44,
+              width: double.infinity,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(7),
+                borderRadius: BorderRadius.circular(8),
                 child: Row(children: [
                   Expanded(
-                    flex: 2,
-                    child: Column(children: [
-                      Expanded(child: ColoredBox(color: scheme.seed)),
-                      Expanded(child: ColoredBox(color: scheme.accent)),
-                    ]),
+                    flex: 3,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: ColoredBox(color: scheme.seed)),
+                        Expanded(child: ColoredBox(color: scheme.accent)),
+                      ],
+                    ),
                   ),
                   Expanded(
-                    child: Column(children: [
-                      const Expanded(
-                          child: ColoredBox(color: Color(0xFFC62828))),
-                      const Expanded(
-                          child: ColoredBox(color: Color(0xFF2E7D32))),
-                    ]),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: const [
+                        Expanded(
+                            child: ColoredBox(color: Color(0xFFC62828))),
+                        Expanded(
+                            child: ColoredBox(color: Color(0xFF2E7D32))),
+                      ],
+                    ),
                   ),
                 ]),
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 5),
             Text(scheme.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
                 style: TextStyle(
                     fontSize: 10,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
@@ -1398,24 +1473,30 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ]),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final index in kVisibleSeedSchemeIndices)
-                _palettePresetCard(
-                  scheme: kSeedSchemes[index],
-                  selected: !custom && settings.seedIndex == index,
+          // 四套方案等宽铺满一行：Wrap 会按内容宽度各换各的行，看着乱。
+          Row(children: [
+            for (var i = 0; i < kVisibleSeedSchemeIndices.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(
+                child: _palettePresetCard(
+                  scheme: kSeedSchemes[kVisibleSeedSchemeIndices[i]],
+                  selected: !custom &&
+                      settings.seedIndex == kVisibleSeedSchemeIndices[i],
                   onTap: () => settings.setColorPalette(
-                    presetIndex: index,
-                    seedArgb: kSeedSchemes[index].seed.toARGB32(),
-                    accentArgb: kSeedSchemes[index].accent.toARGB32(),
+                    presetIndex: kVisibleSeedSchemeIndices[i],
+                    seedArgb: kSeedSchemes[kVisibleSeedSchemeIndices[i]]
+                        .seed
+                        .toARGB32(),
+                    accentArgb: kSeedSchemes[kVisibleSeedSchemeIndices[i]]
+                        .accent
+                        .toARGB32(),
                     upArgb: 0xFFC62828,
                     downArgb: 0xFF2E7D32,
                   ),
                 ),
+              ),
             ],
-          ),
+          ]),
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
