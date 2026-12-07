@@ -245,9 +245,15 @@ class _MonthlyBreakdownState extends State<MonthlyBreakdown> {
                 title: Row(children: [
                   Text('$month 月',
                       style: const TextStyle(fontWeight: FontWeight.w600)),
-                  const Spacer(),
-                  Text('未录入 · —',
-                      style: TextStyle(fontSize: 12.5, color: kTextHint)),
+                  const SizedBox(width: 8),
+                  // 与跨年卡同款加固：窄屏 + 放大字体时这一行会溢宽。
+                  Expanded(
+                    child: Text('未录入 · —',
+                        maxLines: 1,
+                        textAlign: TextAlign.right,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, color: kTextHint)),
+                  ),
                 ]),
               ),
             )

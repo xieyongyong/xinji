@@ -168,9 +168,17 @@ class CrossYearMonthCard extends StatelessWidget {
                   title: Row(children: [
                     Text('$month 月',
                         style: const TextStyle(fontWeight: FontWeight.w600)),
-                    const Spacer(),
-                    Text('未录入 · —',
-                        style: TextStyle(fontSize: 12.5, color: kTextHint)),
+                    const SizedBox(width: 8),
+                    // 320 宽 + 1.4 倍字体下「未录入 · —」会把这一行挤溢出
+                    // 1.6px，交给 Expanded 收缩省略，右对齐观感不变。
+                    Expanded(
+                      child: Text('未录入 · —',
+                          maxLines: 1,
+                          textAlign: TextAlign.right,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              TextStyle(fontSize: 12.5, color: kTextHint)),
+                    ),
                   ]),
                 ),
               )
