@@ -79,13 +79,14 @@ jobs:
           flutter test --reporter expanded 2>&1 | tee /tmp/test.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
-            # 只取第一处失败段落（用例名 + Expected/Actual），打成注解便于定位
-            line=$(grep -n -m1 -E ' [0-9]+ -[0-9]+:' /tmp/test.log | cut -d: -f1)
+            # 只取第一处失败段落（用例名 + Expected/Actual），注解条数有限，
+            # 只输出 6 行，保证关键信息不被页面截断。
+            line=$(grep -n -m1 -E '\[E\]| [0-9]+ -[0-9]+:' /tmp/test.log | cut -d: -f1)
             if [ -n "$line" ]; then
-              sed -n "${line},$((line + 30))p" /tmp/test.log \
+              sed -n "${line},$((line + 5))p" /tmp/test.log \
                 | while IFS= read -r l; do echo "::error ::$l"; done
             else
-              tail -40 /tmp/test.log | while IFS= read -r l; do echo "::error ::$l"; done
+              tail -20 /tmp/test.log | while IFS= read -r l; do echo "::error ::$l"; done
             fi
           fi
           exit "$rc"
