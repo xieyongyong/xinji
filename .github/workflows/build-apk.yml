@@ -83,9 +83,12 @@ jobs:
             cl=$(grep -n -m1 -E '\[E\]| [0-9]+ -[0-9]+:' /tmp/test.log | cut -d: -f1)
             cl=${cl:-1}
             echo "::error title=FAIL_CASE::$(sed -n "${cl}p" /tmp/test.log | tr -d '\r')"
-            detail=$(sed -n "$((cl + 1)),$((cl + 10))p" /tmp/test.log \
-              | tr -d '\r' | tr '\n' '|' | cut -c1-900)
-            echo "::error title=FAIL_DETAIL::$detail"
+            # expanded reporter 把异常详情打在失败行上方，取上方 20 行里的关键句
+            up=$((cl > 20 ? cl - 20 : 1))
+            detail=$(sed -n "${up},$((cl - 1))p" /tmp/test.log \
+              | grep -aE 'overflowed|RenderFlex|Expected:|Actual:|The following|EXCEPTION|Bad state|No element|assertion' \
+              | head -6 | tr -d '\r' | tr '\n' '|' | cut -c1-900)
+            echo "::error title=FAIL_DETAIL::${detail:-no-detail}"
           fi
           exit "$rc"
 
