@@ -55,10 +55,14 @@ class _MonthlyBreakdownState extends State<MonthlyBreakdown> {
               Row(children: [
                 _colorBar(kSeed),
                 const SizedBox(width: 8),
-                Text('$year 年 · 月度工资',
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w600)),
-                const Spacer(),
+                // 标题必须可收缩：1.4 倍字体 + 320 宽时定宽 Text 会把 Row 撑爆。
+                Expanded(
+                  child: Text('$year 年 · 月度工资',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w600)),
+                ),
               ]),
               const SizedBox(height: 10),
               SegmentedButton<String>(
@@ -181,20 +185,32 @@ class _MonthlyBreakdownState extends State<MonthlyBreakdown> {
             style: TextStyle(fontSize: 11.5, color: kTextBody),
           ),
           const SizedBox(height: 4),
-          Row(children: [
-            Text('实发 ', style: TextStyle(fontSize: 11.5, color: kTextBody)),
-            Text(displayCents(_sum(list, (r) => r.netCents)),
-                style: moneyStyle(size: 15, color: kSeed)),
-            const Spacer(),
-            if (diff != null)
-              Text('较上月 ${displayCents(diff, withSign: true)}',
-                  style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: diff == 0
-                          ? kTextHint
-                          : (diff > 0 ? kIncomeFg : kDeductionFg))),
-          ]),
+          // 用 Wrap 而不是定宽 Row：1.4 倍字体或窄屏时金额+环比会换行，
+          // 不会触发 RenderFlex overflow。
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 2,
+            children: [
+              Text.rich(TextSpan(children: [
+                TextSpan(
+                    text: '实发 ',
+                    style:
+                        TextStyle(fontSize: 11.5, color: kTextBody)),
+                TextSpan(
+                    text: displayCents(_sum(list, (r) => r.netCents)),
+                    style: moneyStyle(size: 15, color: kSeed)),
+              ])),
+              if (diff != null)
+                Text('较上月 ${displayCents(diff, withSign: true)}',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: diff == 0
+                            ? kTextHint
+                            : (diff > 0 ? kIncomeFg : kDeductionFg))),
+            ],
+          ),
         ],
       ]),
     );
@@ -277,9 +293,16 @@ class _MonthlyBreakdownState extends State<MonthlyBreakdown> {
           Expanded(
             child: Align(
               alignment: Alignment.centerRight,
-              child: Text('$_metric ${displayCents(value)}',
-                  style: moneyStyle(
-                      size: 16, color: selected ? kSeed : kTextPrimary)),
+              // FittedBox 保证大金额、放大字体、窄屏下都单行显示，
+              // 不把标题行撑成两行。
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text('$_metric ${displayCents(value)}',
+                    maxLines: 1,
+                    style: moneyStyle(
+                        size: 16, color: selected ? kSeed : kTextPrimary)),
+              ),
             ),
           ),
           const SizedBox(width: 4),
