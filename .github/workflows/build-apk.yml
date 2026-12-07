@@ -83,12 +83,13 @@ jobs:
             cl=$(grep -n -m1 -E '\[E\]| [0-9]+ -[0-9]+:' /tmp/test.log | cut -d: -f1)
             cl=${cl:-1}
             echo "::error title=FAIL_CASE::$(sed -n "${cl}p" /tmp/test.log | tr -d '\r')"
-            # expanded reporter 把异常详情打在失败行上方；原样保留，便于看到
-            # "error-causing widget" 指向的具体文件与行号。
-            up=$((cl > 45 ? cl - 45 : 1))
-            detail=$(sed -n "${up},$((cl - 1))p" /tmp/test.log \
-              | tail -40 | tr -d '\r' | tr '\n' '|' | cut -c1-2200)
-            echo "::error title=FAIL_DETAIL::${detail:-no-detail}"
+            # 直接给溢出量与出错 widget 的文件行，最省事
+            d1=$(grep -a -m3 'overflowed by' /tmp/test.log | tr -d '\r' | tr '\n' '|' | cut -c1-600)
+            d2=$(grep -a -A2 'The relevant error-causing widget' /tmp/test.log \
+              | head -12 | tr -d '\r' | tr '\n' '|' | cut -c1-900)
+            echo "::error title=FAIL_CASE::$(sed -n "${cl}p" /tmp/test.log | tr -d '\r')"
+            echo "::error title=FAIL_OVERFLOW::${d1:-none}"
+            echo "::error title=FAIL_WIDGET::${d2:-none}"
           fi
           exit "$rc"
 
