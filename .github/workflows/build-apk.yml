@@ -73,7 +73,17 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: 跑核心算法测试
-        run: flutter test
+        shell: bash
+        run: |
+          set +e
+          flutter test --reporter expanded 2>&1 | tee /tmp/test.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            # 失败时把用例名与差异打成注解，便于在 Actions 页/API 上直接定位
+            grep -nE "^[0-9]{2}:[0-9]{2} .*(\-[0-9]+):|^Expected:|^  Actual:|EXCEPTION|overflowed by|Test failed" /tmp/test.log \
+              | tail -60 | while IFS= read -r line; do echo "::error ::$line"; done
+          fi
+          exit "$rc"
 
       - name: 从 Secrets 还原原有发布签名
         shell: bash
