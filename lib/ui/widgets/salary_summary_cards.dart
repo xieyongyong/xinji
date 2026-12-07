@@ -140,16 +140,16 @@ class CrossYearMonthCard extends StatelessWidget {
                                 height: 1.5)),
                         const SizedBox(height: 10),
                         for (var m = 1; m <= 12; m++)
-                          _month(m, groups[m - 1], values[m - 1], maximum,
-                              values.any((v) => v < 0)),
+                          _month(context, m, groups[m - 1], values[m - 1],
+                              maximum, values.any((v) => v < 0)),
                       ]))
             ],
           ),
         ));
   }
 
-  Widget _month(
-      int month, Map<int, int> group, int value, int maximum, bool negative) {
+  Widget _month(BuildContext context, int month, Map<int, int> group, int value,
+      int maximum, bool negative) {
     final empty = group.isEmpty;
     return Container(
         margin: const EdgeInsets.only(bottom: 8),
