@@ -357,7 +357,10 @@ class _MonthlyBreakdownState extends State<MonthlyBreakdown> {
     );
   }
 
-  /// "详情"小按钮：浅主题色底、与卡片同圆角，折叠状态直接进记录详情。
+  /// 「详情」胶囊：折叠状态直接进记录详情。
+  ///
+  /// 原来只有一个 chevron 图标，谁也不知道点它是干什么的；带上文字后
+  /// 入口自解释，也不必先展开卡片才能看到。
   Widget _detailButton(PayRecord record) => Material(
         color: kSeed.withValues(alpha: .10),
         borderRadius: BorderRadius.circular(9),
@@ -367,13 +370,19 @@ class _MonthlyBreakdownState extends State<MonthlyBreakdown> {
               context,
               MaterialPageRoute(
                   builder: (_) => DetailPage(recordId: record.id!))),
-          child: Tooltip(
-            message: '查看记录详情',
-            child: SizedBox(
-              width: 30,
-              height: 30,
-              child: Icon(Icons.chevron_right_rounded,
-                  size: 18, color: kSeed),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.article_outlined, size: 13, color: kSeed),
+                const SizedBox(width: 3),
+                Text('详情',
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: kSeed)),
+              ],
             ),
           ),
         ),

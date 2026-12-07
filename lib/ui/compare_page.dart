@@ -180,33 +180,35 @@ class _ComparePageState extends State<ComparePage> {
 
   /// 两种模式共用的交换按钮。
   ///
-  /// 之前月度用 38×38 填充按钮 + icon 19，奖金用裸 IconButton + icon 24，
-  /// 视觉、尺寸、偏移全都不同，切换时像换了个页面。这里统一成 40×40、
-  /// icon 20，并用固定上偏移对齐到「选择框」那一行的垂直中心。
+  /// 图标沿用奖金那版 `swap_horiz`，但不再套 filledTonal 的灰底——
+  /// 那个灰块夹在两个输入框中间像多出来的一个按钮，反而抢焦点。
+  /// 现在只留图标本身，用主题色，触控区仍是 40×40。
   Widget _swapButton(VoidCallback onTap) => SizedBox(
         width: 40,
         height: 40,
-        child: IconButton.filledTonal(
+        child: IconButton(
           tooltip: '交换两期',
           style: IconButton.styleFrom(
-            backgroundColor: kSurfaceAlt,
-            foregroundColor: kTextBody,
+            foregroundColor: kSeed,
             padding: EdgeInsets.zero,
           ),
-          icon: const Icon(Icons.swap_horiz, size: 20),
+          icon: const Icon(Icons.swap_horiz, size: 22),
           onPressed: onTap,
         ),
       );
 
   Widget _pickerRow(List<MonthSummary> periods, int aKey, int bKey) {
     return Row(
+      // 两列都是「标签 + 选择框」两行，按钮按固定上偏移对齐选择框中心。
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: _periodField(
               '基准期', aKey, bKey, periods, (v) => setState(() => _keyA = v)),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(8, 19, 8, 0),
+          // 标签行 16 + 间距 4 = 20，让 40 高的按钮中心落在选择框垂直中心。
+          padding: const EdgeInsets.fromLTRB(6, 20, 6, 0),
           child: _swapButton(() => setState(() {
                 _keyA = bKey;
                 _keyB = aKey;
@@ -262,12 +264,6 @@ class _ComparePageState extends State<ComparePage> {
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child:
-                Text(displayCents(m.monthlyNet), style: moneyStyle(size: 18))),
       ],
     );
   }
@@ -1003,12 +999,14 @@ class _ComparePageState extends State<ComparePage> {
           _modeSwitch(),
           const SizedBox(height: 16),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                   child: _extraField('基准期', a, extras, bId,
                       (v) => setState(() => _extraIdA = v))),
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 19, 8, 0),
+                // 与月度模式同一偏移，两模式按钮位置完全一致。
+                padding: const EdgeInsets.fromLTRB(6, 20, 6, 0),
                 child: _swapButton(() => setState(() {
                       _extraIdA = bId;
                       _extraIdB = aId;

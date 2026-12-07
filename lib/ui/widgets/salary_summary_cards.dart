@@ -82,15 +82,43 @@ class CrossYearMonthCard extends StatelessWidget {
         key: const ValueKey('cross-year-card'),
         clipBehavior: Clip.antiAlias,
         decoration: cardDecoration(),
-        child: ExpansionTile(
-            title: const Text('更多分析 · 跨年同月',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-            leading: Icon(Icons.stacked_bar_chart, color: kSeed),
-            subtitle: Text('$metric · ${average ? '有记录年份平均' : '各年份累计'}',
-                style: TextStyle(color: kTextSecondary, fontSize: 12)),
+        // 全局 dividerTheme 会给展开态画上下横线，这里显式关掉；
+        // shape/collapsedShape 同时清空，避免 M3 默认描边。
+        child: Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            backgroundColor: Colors.transparent,
+            collapsedBackgroundColor: Colors.transparent,
+            tilePadding: const EdgeInsets.only(left: 14, right: 10),
+            childrenPadding: const EdgeInsets.only(bottom: 6),
+            // 标题与月度趋势卡同款：3px 主题色条 + 14/w600，
+            // 不再用 16 号大字和 leading 图标，两张卡才像同一套组件。
+            title: Row(children: [
+              Container(
+                  width: 3,
+                  height: 14,
+                  decoration: BoxDecoration(
+                      color: kSeed, borderRadius: BorderRadius.circular(2))),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('更多分析 · 跨年同月',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+            subtitle: Padding(
+                padding: const EdgeInsets.only(left: 11, top: 4),
+                child: Text(
+                    '$metric · ${average ? '有记录年份平均' : '各年份累计'}',
+                    style:
+                        TextStyle(color: kTextSecondary, fontSize: 11.5))),
             children: [
               Padding(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -108,56 +136,90 @@ class CrossYearMonthCard extends StatelessWidget {
                         Text('仅统计月度工资；缺失年份不按零计算，点击月份查看各年金额。',
                             style: TextStyle(
                                 color: kTextSecondary,
-                                fontSize: 12,
+                                fontSize: 11.5,
                                 height: 1.5)),
                         const SizedBox(height: 10),
                         for (var m = 1; m <= 12; m++)
                           _month(m, groups[m - 1], values[m - 1], maximum,
                               values.any((v) => v < 0)),
                       ]))
-            ]));
+            ],
+          ),
+        ));
   }
 
   Widget _month(
       int month, Map<int, int> group, int value, int maximum, bool negative) {
+    final empty = group.isEmpty;
     return Container(
         margin: const EdgeInsets.only(bottom: 8),
+        clipBehavior: Clip.antiAlias,
+        // 与月度明细卡同一套外壳：主题色浅底 + 淡描边；空月份保持中性灰。
+        // 之前是裸 Border.all(kDivider)，和上面的月份卡完全两种观感。
         decoration: BoxDecoration(
-            border: Border.all(color: kDivider),
-            borderRadius: BorderRadius.circular(12)),
-        child: group.isEmpty
-            ? ListTile(
-                title: Text('$month 月'),
-                subtitle: const Text('未录入'),
-                trailing: const Text('—'))
-            : ExpansionTile(
-                title: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      Text('$month 月',
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
-                      Text(displayCents(value),
-                          style: moneyStyle(size: 17, color: kSeed))
-                    ]),
-                subtitle: Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                              '${group.length} 年 · $metric${average ? '平均' : '累计'}',
-                              style: TextStyle(
-                                  fontSize: 11, color: kTextSecondary)),
-                          const SizedBox(height: 8),
-                          SignedAmountBar(
-                              value: value,
-                              maximum: maximum,
-                              hasNegative: negative)
-                        ])),
-                children: [_years(group)],
-              ));
+            color: empty ? kSurface : kSeed.withValues(alpha: .04),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: empty ? kBorder : kSeed.withValues(alpha: .35))),
+        child: empty
+            ? Material(
+                color: Colors.transparent,
+                child: ListTile(
+                  title: Row(children: [
+                    Text('$month 月',
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const Spacer(),
+                    Text('未录入 · —',
+                        style: TextStyle(fontSize: 12.5, color: kTextHint)),
+                  ]),
+                ),
+              )
+            : Theme(
+                data: Theme.of(context)
+                    .copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  backgroundColor: Colors.transparent,
+                  collapsedBackgroundColor: Colors.transparent,
+                  tilePadding: const EdgeInsets.only(left: 14, right: 8),
+                  childrenPadding: const EdgeInsets.only(bottom: 4),
+                  title: Row(children: [
+                    Text('$month 月',
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 8),
+                    // FittedBox 保证大金额、放大字体、窄屏下仍单行显示。
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(displayCents(value),
+                              maxLines: 1,
+                              style: moneyStyle(size: 16, color: kSeed)),
+                        ),
+                      ),
+                    ),
+                  ]),
+                  subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SignedAmountBar(
+                                value: value,
+                                maximum: maximum,
+                                hasNegative: negative),
+                            const SizedBox(height: 8),
+                            Text(
+                                '${group.length} 年 · $metric${average ? '平均' : '累计'}',
+                                style: TextStyle(
+                                    fontSize: 11.5, color: kTextSecondary)),
+                          ])),
+                  children: [_years(group)],
+                )),
+      );
   }
 
   Widget _years(Map<int, int> group) {
@@ -170,13 +232,15 @@ class CrossYearMonthCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: Column(children: [
               Row(children: [
-                Text('$year 年', style: TextStyle(color: kTextSecondary)),
+                Text('$year 年',
+                    style: TextStyle(fontSize: 11.5, color: kTextHint)),
                 const SizedBox(width: 12),
                 Expanded(
                     child: Align(
                         alignment: Alignment.centerRight,
                         child: Text(displayCents(group[year]!),
-                            style: moneyStyle(size: 14))))
+                            style: moneyStyle(
+                                size: 13, color: kTextPrimary))))
               ]),
               const SizedBox(height: 7),
               SignedAmountBar(

@@ -1292,7 +1292,6 @@ class _ReviewPageState extends State<ReviewPage> {
             final path = _images[i].filePath;
             return GestureDetector(
               onTap: () => _viewImage(i),
-              onLongPress: () => _removeImage(i),
               child: Stack(
                 children: [
                   ClipRRect(
@@ -1329,6 +1328,29 @@ class _ReviewPageState extends State<ReviewPage> {
                       child: Text('${i + 1}',
                           style: const TextStyle(
                               fontSize: 9, color: Colors.white)),
+                    ),
+                  ),
+                  // 右上角删除：长按删除没有任何可见提示，谁也不知道能删。
+                  // 小圆叉给出手势之外的显式入口，点了仍走二次确认。
+                  Positioned(
+                    right: 2,
+                    top: 2,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _removeImage(i),
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.55),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                              color: Colors.white.withOpacity(0.55),
+                              width: 0.8),
+                        ),
+                        child: const Icon(Icons.close,
+                            size: 15, color: Colors.white),
+                      ),
                     ),
                   ),
                 ],
@@ -1843,7 +1865,9 @@ class _ReviewPageState extends State<ReviewPage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
-        color: kInfoBg,
+        // 之前用写死的青绿 kInfoBg，换主题后这条提示永远是个异色块。
+        // 改成主题色浅底，和调色盘、其他提示条同一套观感。
+        color: kSeed.withValues(alpha: .08),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
@@ -1853,7 +1877,7 @@ class _ReviewPageState extends State<ReviewPage> {
           Expanded(
             child: Text(
               text,
-              style: TextStyle(fontSize: 11.8, color: kInfoText, height: 1.4),
+              style: TextStyle(fontSize: 11.8, color: kTextBody, height: 1.4),
             ),
           ),
         ],
@@ -1979,13 +2003,28 @@ class _ReviewPageState extends State<ReviewPage> {
     final consistent = _totalsConsistent;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+      // 内边距与收入/扣款分区一致（16/13/16/…），左右对称，
+      // 原来右侧留 12、底部 8，三行输入框贴着不对称的白边。
+      padding: const EdgeInsets.fromLTRB(16, 13, 16, 10),
       decoration: cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('合计',
-              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+          // 标题也统一：3px 主题色条 + 14.5/w600，和上下分区同款。
+          Row(
+            children: [
+              Container(
+                width: 3,
+                height: 14,
+                decoration: BoxDecoration(
+                    color: kSeed, borderRadius: BorderRadius.circular(2)),
+              ),
+              const SizedBox(width: 8),
+              const Text('合计',
+                  style:
+                      TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+            ],
+          ),
           const SizedBox(height: 12),
           _moneyField('应发合计', _grossCtrl, hint: formatCents(_incomeSum)),
           const SizedBox(height: 10),
@@ -2063,12 +2102,13 @@ class _ReviewPageState extends State<ReviewPage> {
     return Row(
       children: [
         SizedBox(
-          width: 76,
+          width: 82,
           child: Text(label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 13.5, color: kTextBody)),
         ),
+        const SizedBox(width: 8),
         Expanded(
           child: TextField(
             controller: ctrl,
@@ -2079,8 +2119,9 @@ class _ReviewPageState extends State<ReviewPage> {
             textAlign: TextAlign.right,
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
             decoration: InputDecoration(
-              hintText: hint,
-              hintStyle: TextStyle(fontSize: 13, color: kTextFaint),
+              // 提示值统一带「建议」前缀：裸数字放在空框里会被当成已填内容。
+              hintText: hint == null ? null : '建议 $hint',
+              hintStyle: TextStyle(fontSize: 12.5, color: kTextFaint),
               isDense: true,
               contentPadding:
                   const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
@@ -2099,17 +2140,14 @@ class _ReviewPageState extends State<ReviewPage> {
             onChanged: (_) => setState(() {}),
           ),
         ),
-        SizedBox(
-          width: 98,
-          child: source == null
-              ? const SizedBox.shrink()
-              : Align(
-                  alignment: Alignment.centerLeft,
-                  child: LocateButton(
-                    onPressed: () => locateSource(context, _images, source),
-                  ),
-                ),
-        ),
+        // 只有这一项确实能定位到原图时才让出 34px，否则输入框直接撑到卡片右边。
+        // 之前三行都固定留 98px，没有来源的行右侧是一条空荡荡的留白。
+        if (source != null) ...[
+          const SizedBox(width: 6),
+          LocateButton(
+            onPressed: () => locateSource(context, _images, source),
+          ),
+        ],
       ],
     );
   }
