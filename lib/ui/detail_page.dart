@@ -138,19 +138,7 @@ class DetailPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
         children: [
-          _headerCard(record),
-          if (record.extra?['field_sources'] is Map)
-            Wrap(spacing: 8, children: [
-              for (final entry
-                  in (record.extra!['field_sources'] as Map).entries)
-                if (entry.value is Map)
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text(entry.key.toString().replaceFirst('info:', '')),
-                    LocateButton(
-                        onPressed: () => locateSource(context, record.images,
-                            Map<String, dynamic>.from(entry.value as Map))),
-                  ]),
-            ]),
+          _headerCard(context, record),
           const SizedBox(height: 14),
           if (incomes.isNotEmpty)
             _itemsCard(
@@ -175,7 +163,7 @@ class DetailPage extends StatelessWidget {
             ),
           if (deductions.isNotEmpty) const SizedBox(height: 14),
           if (record.infos.isNotEmpty) ...[
-            _infosCard(infos),
+            _infosCard(context, record, infos),
             const SizedBox(height: 14),
           ],
           if (record.images.isNotEmpty) _imagesCard(context, record),
@@ -215,8 +203,21 @@ class DetailPage extends StatelessWidget {
     );
   }
 
-  Widget _headerCard(PayRecord r) {
+  /// 取某字段的 OCR 定位来源（field_sources），图不存在时返回 null。
+  Map<String, dynamic>? _fieldSource(PayRecord r, String key) {
+    final fields = r.extra?['field_sources'];
+    if (fields is! Map) return null;
+    final ref = fields[key];
+    if (ref is! Map) return null;
+    final source = Map<String, dynamic>.from(ref);
+    return validSource(r.images, source) ? source : null;
+  }
+
+  Widget _headerCard(BuildContext context, PayRecord r) {
     final isExtra = r.recordType == kTypeExtra;
+    final netSource = _fieldSource(r, '实发工资');
+    final grossSource = _fieldSource(r, '应发合计');
+    final deductionSource = _fieldSource(r, '代扣合计');
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
       decoration: BoxDecoration(
@@ -254,17 +255,41 @@ class DetailPage extends StatelessWidget {
               style: TextStyle(
                   fontSize: 11.5, color: Colors.white.withOpacity(0.7))),
           const SizedBox(height: 2),
-          Text(
-            displayCents(r.netCents),
-            key: const ValueKey('detail-net-value'),
-            style: moneyStyle(size: 32, color: Colors.white),
+          Row(
+            children: [
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    displayCents(r.netCents),
+                    key: const ValueKey('detail-net-value'),
+                    style: moneyStyle(size: 32, color: Colors.white),
+                  ),
+                ),
+              ),
+              if (netSource != null) ...[
+                const SizedBox(width: 4),
+                LocateButton(
+                  compact: true,
+                  color: Colors.white.withOpacity(0.75),
+                  onPressed: () => locateSource(context, r.images, netSource),
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: 14),
           Row(
             children: [
-              _miniStat('应发', displayCents(r.grossCents)),
-              const SizedBox(width: 22),
-              _miniStat('代扣', displayCents(r.deductionCents)),
+              Expanded(
+                child: _miniStat(context, r, '应发',
+                    displayCents(r.grossCents), grossSource),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: _miniStat(context, r, '代扣',
+                    displayCents(r.deductionCents), deductionSource),
+              ),
             ],
           ),
           // 记录这条是什么时候、以什么方式进来的（老数据 migration 用 created_at 回填）
@@ -295,21 +320,39 @@ class DetailPage extends StatelessWidget {
     return '$d · $verb$edited';
   }
 
-  Widget _miniStat(String label, String value) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 10.5, color: Colors.white.withOpacity(0.65))),
-          const SizedBox(height: 2),
-          Text(value,
-              style: TextStyle(
-                fontSize: 13.5,
-                color: Colors.white,
-                fontWeight: FontWeight.w500,
-              )),
-        ],
-      );
+  Widget _miniStat(BuildContext context, PayRecord r, String label,
+      String value, Map<String, dynamic>? source) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label,
+            style: TextStyle(
+                fontSize: 10.5, color: Colors.white.withOpacity(0.65))),
+        const SizedBox(height: 2),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    color: Colors.white,
+                    fontWeight: FontWeight.w500,
+                  )),
+            ),
+            if (source != null)
+              LocateButton(
+                compact: true,
+                color: Colors.white.withOpacity(0.75),
+                onPressed: () => locateSource(context, r.images, source),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _itemsCard({
     required BuildContext context,
@@ -431,7 +474,7 @@ class DetailPage extends StatelessWidget {
   }
 
   /// 信息项：姓名、工号、业务单位、应出勤天数…不参与合计
-  Widget _infosCard(List<PayInfo> infos) {
+  Widget _infosCard(BuildContext context, PayRecord r, List<PayInfo> infos) {
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 13, 14, 8),
       decoration: cardDecoration(),
@@ -455,27 +498,36 @@ class DetailPage extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           for (final info in infos)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 4,
-                    child: Text(info.name,
-                        style:
-                            TextStyle(fontSize: 12.5, color: kTextSecondary)),
-                  ),
-                  Expanded(
-                    flex: 5,
-                    child: Text(
-                      info.value.isEmpty ? '—' : info.value,
-                      textAlign: TextAlign.right,
-                      style: TextStyle(fontSize: 13, color: kTextPrimary),
-                    ),
-                  ),
-                ],
-              ),
+            _infoRow(context, r, info),
+        ],
+      ),
+    );
+  }
+
+  Widget _infoRow(BuildContext context, PayRecord r, PayInfo info) {
+    final source = _fieldSource(r, 'info:${info.name}');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            flex: 4,
+            child: Text(info.name,
+                style: TextStyle(fontSize: 12.5, color: kTextSecondary)),
+          ),
+          Expanded(
+            flex: 5,
+            child: Text(
+              info.value.isEmpty ? '—' : info.value,
+              textAlign: TextAlign.right,
+              style: TextStyle(fontSize: 13, color: kTextPrimary),
+            ),
+          ),
+          if (source != null)
+            LocateButton(
+              compact: true,
+              onPressed: () => locateSource(context, r.images, source),
             ),
         ],
       ),

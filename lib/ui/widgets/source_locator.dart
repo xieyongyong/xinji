@@ -50,18 +50,27 @@ void locateSource(
 
 class LocateButton extends StatelessWidget {
   final VoidCallback onPressed;
-  const LocateButton({super.key, required this.onPressed});
+  final Color color;
+  /// 紧凑尺寸：要跟金额/文字放在同一行时用，避免 40 高把行撑开
+  final bool compact;
+  const LocateButton({
+    super.key,
+    required this.onPressed,
+    this.color = kTextSecondary,
+    this.compact = false,
+  });
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: 34,
-        height: 40,
+        width: compact ? 28 : 34,
+        height: compact ? 28 : 40,
         child: IconButton(
           tooltip: '定位',
           onPressed: onPressed,
           visualDensity: VisualDensity.compact,
           padding: EdgeInsets.zero,
-          icon:
-              Icon(Icons.my_location_outlined, size: 17, color: kTextSecondary),
+          constraints: const BoxConstraints(),
+          icon: Icon(Icons.my_location_outlined,
+              size: compact ? 15 : 17, color: color),
         ),
       );
 }
