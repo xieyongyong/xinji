@@ -50,13 +50,17 @@ void locateSource(
 
 class LocateButton extends StatelessWidget {
   final VoidCallback onPressed;
-  final Color color;
+
+  /// 图标色；不传时用当前主题的次要文字色。
+  /// 不能写成默认值 `= kTextSecondary`：那是运行时 getter，不是常量。
+  final Color? color;
+
   /// 紧凑尺寸：要跟金额/文字放在同一行时用，避免 40 高把行撑开
   final bool compact;
   const LocateButton({
     super.key,
     required this.onPressed,
-    this.color = kTextSecondary,
+    this.color,
     this.compact = false,
   });
   @override
@@ -70,7 +74,7 @@ class LocateButton extends StatelessWidget {
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints(),
           icon: Icon(Icons.my_location_outlined,
-              size: compact ? 15 : 17, color: color),
+              size: compact ? 15 : 17, color: color ?? kTextSecondary),
         ),
       );
 }
